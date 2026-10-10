@@ -59,10 +59,12 @@ class SettingsManager {
       if (window.player) window.player.replayGainEnabled = checked;
     }, true);
 
-    this.bindCheckbox('setting-mono-output', 'wavevault_mono', (checked) => {
+    this.bindCheckbox('setting-mono-output', 'wavevault_mono', (checked, isInitial) => {
       // Setup mono channel merge nodes if required, or simple toggle
       // Since Web Audio API supports channel splitters/mergers, simple flag checked works
-      window.toast.show(`Mono audio mode ${checked ? 'enabled' : 'disabled'}`, 'info');
+      if (!isInitial && window.toast) {
+        window.toast.show(`Mono audio mode ${checked ? 'enabled' : 'disabled'}`, 'info');
+      }
     }, false);
 
     this.bindCheckbox('setting-compact-mode', 'wavevault_compact', (checked) => {
@@ -77,9 +79,18 @@ class SettingsManager {
       }
     }, false);
 
-    this.bindCheckbox('setting-keep-awake', 'wavevault_keep_awake', (checked) => {
-      if (window.wakeLock) window.wakeLock.setEnabled(checked);
+    this.bindCheckbox('setting-keep-awake', 'wavevault_keep_awake', (checked, isInitial) => {
+      if (window.wakeLock) window.wakeLock.setEnabled(checked, !isInitial);
     }, true);
+
+    // Bind DJ Autopilot mode toggle
+    this.bindCheckbox('setting-autopilot-enabled', 'wavevault_autopilot', (checked, isInitial) => {
+      if (window.playlists) {
+        window.playlists.isAutopilotEnabled = checked;
+        window.playlists.saveQueueState();
+        window.playlists.updateControlsUI();
+      }
+    }, false);
 
     // Bind visual Theme swatch picker click triggers
     const themePicker = document.getElementById('setting-theme-picker');
@@ -131,6 +142,7 @@ class SettingsManager {
     }
 
     this.initSharing();
+    this.initLyricsManager();
     this.initSafeFolder();
 
     // Initial config loads
@@ -168,6 +180,12 @@ class SettingsManager {
     if (dToggle && window.themes) {
       dToggle.checked = (window.themes.theme === 'dynamic' || window.themes.theme === 'dynamic2');
     }
+
+    // Sync autopilot toggle switch
+    const apToggle = document.getElementById('setting-autopilot-enabled');
+    if (apToggle && window.playlists) {
+      apToggle.checked = !!window.playlists.isAutopilotEnabled;
+    }
   }
 
   closeSettings() {
@@ -192,12 +210,12 @@ class SettingsManager {
     const checked = saved !== null ? JSON.parse(saved) : defaultVal;
     cb.checked = checked;
 
-    // Trigger initial callback setup
-    callback(checked);
+    // Trigger initial callback setup without triggering boot toast
+    callback(checked, true);
 
     cb.addEventListener('change', (e) => {
       localStorage.setItem(storageKey, JSON.stringify(e.target.checked));
-      callback(e.target.checked);
+      callback(e.target.checked, false);
     });
   }
 
@@ -232,30 +250,182 @@ class SettingsManager {
 
   async initSharing() {
     const enabled = document.getElementById('setting-share-enabled');
+    const extAdmin = document.getElementById('setting-external-admin');
     const fields = document.getElementById('setting-share-fields');
     const links = document.getElementById('setting-share-links');
+    const extAdminFields = document.getElementById('setting-ext-admin-fields');
+    const extAdminLinks = document.getElementById('setting-ext-admin-links');
+    const btnRefresh = document.getElementById('btn-refresh-sessions');
+
     const render = (config) => {
-      enabled.checked = !!config.enabled;
-      fields.style.display = enabled.checked ? 'flex' : 'none';
-      links.textContent = (config.urls || []).length ? `Open on your Wi-Fi: ${(config.urls || []).join('  •  ')}` : '';
+      if (enabled) enabled.checked = !!config.enabled;
+      if (extAdmin) extAdmin.checked = !!config.allow_external_admin;
+      if (fields) fields.style.display = (enabled && enabled.checked) ? 'flex' : 'none';
+      if (links) {
+        links.textContent = (config.urls || []).length ? `Guest Access (Port 80): ${(config.urls || []).join('  •  ')}` : '';
+      }
+      if (extAdminFields) extAdminFields.style.display = (extAdmin && extAdmin.checked) ? 'flex' : 'none';
+      if (extAdminLinks) {
+        extAdminLinks.textContent = (config.admin_urls || []).length ? `Remote Admin Access (Port 5000): ${(config.admin_urls || []).join('  •  ')}` : '';
+      }
     };
-    try { render(await window.api.getSharing()); } catch (_) { /* server may be starting */ }
-    enabled.addEventListener('change', () => {
-      fields.style.display = enabled.checked ? 'flex' : 'none';
-      this.saveSharing();
-    });
+
+    try { render(await window.api.getSharing()); } catch (_) {}
+
+    if (enabled) {
+      enabled.addEventListener('change', () => {
+        if (fields) fields.style.display = enabled.checked ? 'flex' : 'none';
+        this.saveSharing();
+      });
+    }
+
+    if (extAdmin) {
+      extAdmin.addEventListener('change', () => {
+        if (extAdminFields) extAdminFields.style.display = extAdmin.checked ? 'flex' : 'none';
+        this.saveSharing();
+      });
+    }
+
+    if (btnRefresh) {
+      btnRefresh.addEventListener('click', () => this.loadActiveSessions());
+    }
+
+    this.loadActiveSessions();
   }
 
   async saveSharing() {
     const enabled = document.getElementById('setting-share-enabled');
+    const extAdmin = document.getElementById('setting-external-admin');
+    const fields = document.getElementById('setting-share-fields');
+    const links = document.getElementById('setting-share-links');
+    const extAdminFields = document.getElementById('setting-ext-admin-fields');
+    const extAdminLinks = document.getElementById('setting-ext-admin-links');
     try {
       const result = await window.api.saveSharing({
-        enabled: enabled.checked
+        enabled: enabled ? enabled.checked : false,
+        allow_external_admin: extAdmin ? extAdmin.checked : false,
+        port: 80
       });
-      document.getElementById('setting-share-links').textContent = (result.urls || []).length ? `Open on your Wi-Fi: ${result.urls.join('  •  ')}` : '';
-      window.toast.show(enabled.checked ? 'Network sharing is active on HTTP port 5000.' : 'Network sharing is off; AquaMusic is local only.', 'success');
+      if (fields) fields.style.display = (enabled && enabled.checked) ? 'flex' : 'none';
+      if (links) {
+        links.textContent = (result.urls || []).length ? `Guest Access (Port 80): ${result.urls.join('  •  ')}` : '';
+      }
+      if (extAdminFields) extAdminFields.style.display = (extAdmin && extAdmin.checked) ? 'flex' : 'none';
+      if (extAdminLinks) {
+        extAdminLinks.textContent = (result.admin_urls || []).length ? `Remote Admin Access (Port 5000): ${result.admin_urls.join('  •  ')}` : '';
+      }
+      window.toast.show(enabled && enabled.checked ? 'Network sharing is active on Port 80 (access approval required).' : 'Network sharing stopped; AquaMusic is local only.', 'success');
+      this.loadActiveSessions();
     } catch (error) {
       window.toast.show(`Could not change sharing: ${error.message || error}`, 'error');
+    }
+  }
+
+  async loadActiveSessions() {
+    const listEl = document.getElementById('setting-sessions-list');
+    if (!listEl) return;
+    try {
+      const data = await window.api.getActiveSessions();
+      const sessions = data.sessions || [];
+      if (sessions.length === 0) {
+        listEl.innerHTML = '<span style="color: var(--text-muted);">No active guest sessions connected.</span>';
+        return;
+      }
+
+      listEl.innerHTML = sessions.map(s => {
+        const timeFmt = s.time_remaining === -1 ? '♾ Lifetime' : `${Math.floor(s.time_remaining / 60)} mins remaining`;
+        return `
+          <div style="display: flex; justify-content: space-between; align-items: center; padding: 6px 8px; margin-top: 4px; background: var(--bg-surface-2); border-radius: 6px; border: 1px solid var(--border);">
+            <div>
+              <span style="font-weight: 700; color: var(--text-primary);">${s.ip}</span>
+              <span style="color: var(--accent); margin-left: 8px; font-size: 0.72rem;">${timeFmt}</span>
+            </div>
+            <button class="btn-eq-reset" onclick="window.settings.revokeSession('${s.token}')" style="background: rgba(239, 68, 68, 0.2); color: #ef4444; padding: 2px 8px; font-size: 0.72rem; border-radius: 4px;">Revoke</button>
+          </div>
+        `;
+      }).join('');
+    } catch (e) {
+      listEl.innerHTML = '<span style="color: var(--text-muted);">Active session list unavailable in guest mode.</span>';
+    }
+  }
+
+  async revokeSession(token) {
+    try {
+      await window.api.revokeSession(token);
+      window.toast.show('Session revoked.', 'info');
+      this.loadActiveSessions();
+    } catch (e) {
+      window.toast.show('Failed to revoke session: ' + (e.message || e), 'error');
+    }
+  }
+
+  initLyricsManager() {
+    const btnAnalyze = document.getElementById('btn-lyrics-analyze');
+    const btnBatch = document.getElementById('btn-lyrics-batch-fetch');
+    const resBox = document.getElementById('lyrics-analysis-results');
+    const statsEl = document.getElementById('lyrics-analysis-stats');
+    const barEl = document.getElementById('lyrics-analysis-bar');
+    const summaryEl = document.getElementById('lyrics-analysis-summary');
+
+    if (btnAnalyze) {
+      btnAnalyze.addEventListener('click', async () => {
+        btnAnalyze.disabled = true;
+        btnAnalyze.innerHTML = '<i data-lucide="loader"></i><span>Analyzing Library...</span>';
+        if (window.lucide) window.lucide.createIcons({ container: btnAnalyze });
+
+        try {
+          const res = await window.api.analyzeLyrics();
+          if (resBox) resBox.style.display = 'block';
+          if (statsEl) statsEl.textContent = `Coverage: ${res.percentage}% (${res.has_lyrics} of ${res.total} tracks have lyrics)`;
+          if (barEl) barEl.style.width = `${res.percentage}%`;
+          if (summaryEl) summaryEl.textContent = res.missing_lyrics > 0 ? `${res.missing_lyrics} tracks currently lack lyrics.` : '✓ All tracks have synchronized lyrics!';
+
+          if (btnBatch && res.missing_lyrics > 0) {
+            btnBatch.style.display = 'inline-flex';
+          }
+        } catch (err) {
+          window.toast.show('Lyrics analysis failed: ' + (err.message || err), 'error');
+        } finally {
+          btnAnalyze.disabled = false;
+          btnAnalyze.innerHTML = '<i data-lucide="bar-chart-2"></i><span>Analyze Library Lyrics</span>';
+          if (window.lucide) window.lucide.createIcons({ container: btnAnalyze });
+        }
+      });
+    }
+
+    if (btnBatch) {
+      btnBatch.addEventListener('click', async () => {
+        btnBatch.disabled = true;
+        btnBatch.innerHTML = '<i data-lucide="loader"></i><span>Fetching Lyrics...</span>';
+        if (window.lucide) window.lucide.createIcons({ container: btnBatch });
+
+        try {
+          await window.api.batchFetchLyrics();
+          window.toast.show('Batch lyrics downloader started in background...', 'info');
+
+          // Poll batch status
+          const interval = setInterval(async () => {
+            try {
+              const stat = await window.api.getLyricsBatchStatus();
+              if (statsEl) statsEl.textContent = `Batch downloading lyrics: ${stat.current} / ${stat.total} (${stat.percent}%)`;
+              if (barEl) barEl.style.width = `${stat.percent}%`;
+              if (summaryEl) summaryEl.textContent = `Found & saved: ${stat.found} | Not found online: ${stat.not_found}`;
+
+              if (!stat.running) {
+                clearInterval(interval);
+                btnBatch.disabled = false;
+                btnBatch.innerHTML = '<i data-lucide="check"></i><span>Fetch Completed</span>';
+                if (window.lucide) window.lucide.createIcons({ container: btnBatch });
+                window.toast.show(`✓ Lyrics batch download finished: ${stat.found} new lyrics saved!`, 'success');
+              }
+            } catch (_) {}
+          }, 800);
+        } catch (err) {
+          btnBatch.disabled = false;
+          btnBatch.innerHTML = '<i data-lucide="download-cloud"></i><span>Fetch Missing Lyrics Online</span>';
+          window.toast.show('Failed to start batch fetch: ' + (err.message || err), 'error');
+        }
+      });
     }
   }
 

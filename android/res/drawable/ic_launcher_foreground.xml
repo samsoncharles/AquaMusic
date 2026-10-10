@@ -1,0 +1,73 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="256"
+    android:viewportHeight="256">
+    <group
+        android:pivotX="128"
+        android:pivotY="128"
+        android:scaleX="0.68"
+        android:scaleY="0.68">
+
+        <!-- Outer cyan orbital ring -->
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#22D3EE"
+            android:strokeWidth="5"
+            android:strokeLineCap="round"
+            android:pathData="M128,24 A104,104 0 1,1 32,170" />
+
+        <!-- Primary vibrant violet spiral ring -->
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#8B5CF6"
+            android:strokeWidth="16"
+            android:strokeLineCap="round"
+            android:pathData="M128,40 A88,88 0 1,1 45,160" />
+
+        <!-- Center vinyl / badge circle -->
+        <path
+            android:fillColor="#1B182B"
+            android:strokeColor="#8B5CF6"
+            android:strokeWidth="3"
+            android:pathData="M128,66 A62,62 0 1,1 127.9,66 Z" />
+
+        <!-- Center core gradient circle -->
+        <path
+            android:fillColor="#22D3EE"
+            android:pathData="M128,113 A15,15 0 1,1 127.9,113 Z" />
+
+        <!-- Dynamic sound equalizer wave bars -->
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#F8FAFC"
+            android:strokeWidth="10"
+            android:strokeLineCap="round"
+            android:pathData="M86,117 v22" />
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#F8FAFC"
+            android:strokeWidth="10"
+            android:strokeLineCap="round"
+            android:pathData="M107,97 v62" />
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#F8FAFC"
+            android:strokeWidth="10"
+            android:strokeLineCap="round"
+            android:pathData="M128,84 v88" />
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#F8FAFC"
+            android:strokeWidth="10"
+            android:strokeLineCap="round"
+            android:pathData="M149,101 v54" />
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#F8FAFC"
+            android:strokeWidth="10"
+            android:strokeLineCap="round"
+            android:pathData="M170,114 v28" />
+    </group>
+</vector>
+

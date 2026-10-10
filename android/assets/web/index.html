@@ -1,0 +1,1110 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark-violet">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>AquaMusic — Local Music Player</title>
+  <!-- Brand Favicon (Animated boot-spiral SVG & dynamic canvas theme synchronization) -->
+  <link rel="icon" type="image/svg+xml" href="/static/images/favicon.svg?v=70">
+  <!-- All UI assets are local so the desktop app works without internet. -->
+  <script src="/static/vendor/lucide.min.js"></script>
+  
+  <!-- CSS Stylesheets -->
+  <link rel="stylesheet" href="/static/css/themes.css?v=71">
+  <link rel="stylesheet" href="/static/css/main.css?v=71">
+  <link rel="stylesheet" href="/static/css/sidebar.css?v=71">
+  <link rel="stylesheet" href="/static/css/player.css?v=71">
+  <link rel="stylesheet" href="/static/css/library.css?v=71">
+  <link rel="stylesheet" href="/static/css/eq.css?v=71">
+  <link rel="stylesheet" href="/static/css/lyrics.css?v=71">
+  <link rel="stylesheet" href="/static/css/modals.css?v=71">
+</head>
+<body>
+
+  <!-- Loading Overlay -->
+  <div id="loading-screen">
+    <div class="boot-spiral-container">
+      <div class="boot-spiral-ring"></div>
+      <div class="boot-spiral-ring-secondary"></div>
+      <div class="boot-favicon-circle">
+        <img src="/static/images/favicon.svg" alt="AquaMusic Logo" class="boot-favicon-image">
+      </div>
+    </div>
+    <h3 class="boot-app-title">AquaMusic</h3>
+    <p class="boot-app-subtitle">Initializing audio engine & library databases...</p>
+  </div>
+
+  <!-- Dynamic 2 Ambient Living Aurora Backdrop -->
+  <div id="dynamic2-aurora-bg" class="dynamic2-aurora-bg" aria-hidden="true">
+    <div class="aurora-blob aurora-blob-1" id="aurora-blob-1"></div>
+    <div class="aurora-blob aurora-blob-2" id="aurora-blob-2"></div>
+    <div class="aurora-blob aurora-blob-3" id="aurora-blob-3"></div>
+  </div>
+
+  <div id="app-container">
+    
+    <!-- Topbar (56px) -->
+    <header id="topbar">
+      <div class="topbar-left">
+        <button class="hamburger-btn" id="btn-hamburger" aria-label="Toggle Navigation Menu">
+          <i data-lucide="menu"></i>
+        </button>
+        <a href="#" class="app-logo">
+          <span>AquaMusic</span>
+        </a>
+      </div>
+      
+      <div class="topbar-center">
+        <div class="search-wrapper">
+          <i data-lucide="search"></i>
+          <input type="text" class="search-input" id="global-search" placeholder="Search track library... (Press '/' to focus)" aria-label="Search Library">
+        </div>
+      </div>
+      
+      <div class="topbar-right">
+        <!-- Live Session Countdown Badge (for Port 80 Guests) -->
+        <div id="topbar-session-badge" class="session-badge hidden" title="Active Network Session" style="display: none; align-items: center; gap: 6px; padding: 4px 12px; background: var(--accent-dim); border: 1px solid var(--accent-glow); border-radius: 20px; font-size: 0.76rem; font-weight: 700; color: var(--accent);">
+          <i data-lucide="clock" style="width: 14px; height: 14px;"></i>
+          <span id="session-countdown-text">Lifetime Access</span>
+        </div>
+        <button class="topbar-icon-btn" id="btn-fullscreen-toggle" title="Toggle Fullscreen Display Mode (HD Monitor / TV)" aria-label="Toggle Fullscreen">
+          <i data-lucide="maximize"></i>
+        </button>
+        <button class="topbar-icon-btn" id="btn-theme-toggle" title="Cycle Theme" aria-label="Cycle Theme">
+          <i data-lucide="moon"></i>
+        </button>
+        <button class="topbar-icon-btn" id="btn-settings-toggle" title="App Settings" aria-label="Open Settings">
+          <i data-lucide="settings"></i>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Workspace Panels (Sidebar + Content + Now Playing) -->
+    <main id="main-layout">
+      
+      <!-- Left Sidebar (240px) -->
+      <aside id="sidebar">
+        <button class="modal-close-btn" id="btn-sidebar-close" style="position: absolute; top: 12px; right: 12px; z-index: 10;">
+          <i data-lucide="x"></i>
+        </button>
+        <div class="sidebar-scroll">
+          
+          <!-- Library Sections -->
+          <nav class="sidebar-section">
+            <span class="sidebar-section-title">Library</span>
+            <a class="sidebar-item active" data-view="songs">
+              <i data-lucide="music"></i>
+              <span>All Songs</span>
+            </a>
+            <a class="sidebar-item" data-view="albums">
+              <i data-lucide="disc"></i>
+              <span>Albums</span>
+            </a>
+            <a class="sidebar-item" data-view="artists">
+              <i data-lucide="users"></i>
+              <span>Artists</span>
+            </a>
+            <a class="sidebar-item" data-view="genres">
+              <i data-lucide="tags"></i>
+              <span>Genres</span>
+            </a>
+            <a class="sidebar-item" data-view="favorites">
+              <i data-lucide="heart"></i>
+              <span>Liked Music</span>
+            </a>
+            <a class="sidebar-item" data-view="queue">
+              <i data-lucide="list-music"></i>
+              <span>Active Queue</span>
+            </a>
+          </nav>
+
+          <!-- Online & Streaming Section -->
+          <nav class="sidebar-section" id="sidebar-online-section">
+            <span class="sidebar-section-title">Online Music</span>
+            <a class="sidebar-item" data-view="online" id="nav-item-online">
+              <svg class="sidebar-svg-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0; transition: transform 0.2s ease, color 0.2s ease;">
+                <path d="M2.5 17a24.12 24.12 0 0 1 0-10 2 2 0 0 1 1.4-1.4 49.56 49.56 0 0 1 16.2 0A2 2 0 0 1 21.5 7a24.12 24.12 0 0 1 0 10 2 2 0 0 1-1.4 1.4 49.55 49.55 0 0 1-16.2 0A2 2 0 0 1 2.5 17" fill="currentColor" fill-opacity="0.15"/>
+                <polygon points="9.5 15.2 15 12 9.5 8.8" fill="currentColor"/>
+                <path d="M17.8 9.2a3.8 3.8 0 0 1 0 5.6" stroke="currentColor" fill="none"/>
+              </svg>
+              <span>YouTube Stream</span>
+            </a>
+            <a class="sidebar-item" data-view="downloads" id="nav-item-downloads">
+              <i data-lucide="folder-down"></i>
+              <span>Downloaded Music</span>
+              <span id="sidebar-downloads-badge" class="nav-badge" style="display: none; background: var(--accent); color: #fff; font-size: 0.7rem; font-weight: 700; padding: 2px 7px; border-radius: 10px; margin-left: auto;">0</span>
+            </a>
+            <div id="sidebar-downloaded-collections" style="display: flex; flex-direction: column; margin-top: 2px;">
+              <!-- Downloaded playlists & albums dynamically populate here -->
+            </div>
+          </nav>
+
+          <!-- User Playlists Section -->
+          <div class="sidebar-section">
+            <div style="display: flex; align-items: center; justify-content: space-between; padding-right: 8px; margin-bottom: 6px;">
+              <span class="sidebar-section-title" style="margin-bottom: 0;">User Playlists</span>
+              <div style="display: flex; gap: 4px; align-items: center;">
+                <button class="control-btn" id="btn-sidebar-import-m3u" title="Import M3U Playlist" style="width: 24px; height: 24px; padding: 3px;">
+                  <i data-lucide="file-down" style="width: 13px; height: 13px;"></i>
+                </button>
+                <button class="control-btn" id="btn-sidebar-new-playlist" title="New Playlist" style="width: 24px; height: 24px; padding: 3px;">
+                  <i data-lucide="plus" style="width: 13px; height: 13px;"></i>
+                </button>
+              </div>
+            </div>
+            <div id="user-playlists-list">
+              <!-- Custom user playlists will load here -->
+            </div>
+          </div>
+
+        </div>
+
+      </aside>
+
+      <!-- Central Content Viewport -->
+      <section id="content-area">
+        <!-- Subviews (Songs, Albums, Artists, genres, etc.) will be rendered here dynamically -->
+      </section>
+
+      <!-- Right Panel: Now Playing Sidebar (360px) -->
+      <aside id="now-playing-panel">
+        <div class="ultrablur-container">
+          <div class="ultrablur-bg" id="nowplaying-blur-art"></div>
+        </div>
+        
+        <div class="nowplaying-drag-handle" id="drag-handle-nowplaying"></div>
+
+        <div class="nowplaying-content">
+          <div class="nowplaying-header">
+            <button class="control-btn" id="btn-close-nowplaying" title="Minimize Panel">
+              <i data-lucide="chevron-down"></i>
+            </button>
+            <h3>Now Playing</h3>
+            <button class="control-btn" id="btn-nowplaying-shortcuts" title="Keyboard Shortcuts Help">
+              <i data-lucide="help-circle"></i>
+            </button>
+          </div>
+
+          <!-- Cover Art Front -->
+          <div class="nowplaying-art-wrapper" id="nowplaying-art-frame">
+            <span class="nowplaying-orbit orbit-one" aria-hidden="true"></span>
+            <span class="nowplaying-orbit orbit-two" aria-hidden="true"></span>
+            <img class="nowplaying-art" id="nowplaying-image" src="/api/art/default" alt="Album Cover Art">
+            <canvas class="art-visualizer-canvas" id="art-visualizer-canvas" aria-label="Radial audio visualizer"></canvas>
+            <!-- Double-tap heart indicator -->
+            <div class="heart-tap-overlay" id="heart-anim-overlay">
+              <i data-lucide="heart"></i>
+            </div>
+          </div>
+
+          <!-- Song Meta Details -->
+          <div class="nowplaying-info">
+            <div class="nowplaying-live-label"><span></span> listening now</div>
+            <div class="nowplaying-title" id="nowplaying-track-title">Not Playing</div>
+            <div class="nowplaying-artist" id="nowplaying-track-artist">Select a song to start listening</div>
+          </div>
+
+          <!-- Like Button -->
+          <div style="display: flex; justify-content: center; margin: 4px 0;">
+            <button class="control-btn" id="btn-like-track" title="Like this track" style="transition: all 0.3s ease;">
+              <i data-lucide="heart"></i>
+            </button>
+          </div>
+
+
+          <!-- Waveform Seekbar -->
+          <div class="waveform-seekbar-container" id="waveform-seek-container" title="Click or drag to seek">
+            <canvas class="waveform-canvas" id="waveform-canvas-element" width="800" height="48"></canvas>
+            <div class="waveform-hover-line" id="waveform-hover-indicator"></div>
+            <div class="waveform-tooltip" id="waveform-time-tooltip">0:00</div>
+          </div>
+
+          <!-- Stats & Codec Badges -->
+          <div class="nowplaying-stats">
+            <span class="codec-badge" id="nowplaying-codec">---</span>
+            <span id="nowplaying-bitrate">-- kbps</span>
+            <span>•</span>
+            <span id="nowplaying-samplerate">-- kHz</span>
+          </div>
+
+          <!-- Sub-control Tools (Visualizer icon, Speed, Lyrics toggle, sleep timer) -->
+          <div style="display: flex; gap: 8px; width: 100%; margin-top: 10px; justify-content: center; align-items: center;">
+            <button class="control-btn" id="btn-visualizer-mode" title="Toggle Visualizer Mode">
+              <i data-lucide="eye"></i>
+            </button>
+            <button class="control-btn" id="btn-lyrics-toggle" title="Show Lyrics (L)">
+              <i data-lucide="align-left"></i>
+            </button>
+            <button class="control-btn" id="btn-sleep-timer" title="Sleep Timer">
+              <i data-lucide="timer"></i>
+            </button>
+            <select class="eq-preset-select" id="playback-speed-select" style="max-width: 80px;" title="Playback Speed">
+              <option value="0.5">0.5×</option>
+              <option value="0.75">0.75×</option>
+              <option value="1.0" selected>1.0×</option>
+              <option value="1.25">1.25×</option>
+              <option value="1.5">1.5×</option>
+              <option value="2.0">2.0×</option>
+            </select>
+          </div>
+
+          <!-- Up Next Widget -->
+          <div class="nowplaying-upnext-container" id="nowplaying-upnext-widget" style="opacity: 0; transform: translateY(10px); transition: all 0.5s cubic-bezier(0.16, 1, 0.3, 1); display: flex; flex-direction: column; align-items: center; width: 100%; margin-top: 24px; margin-bottom: 8px; cursor: pointer;">
+            <div style="font-size: 0.65rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 2px; margin-bottom: 8px; font-weight: 700;">Up Next</div>
+            <div class="upnext-card" style="display: flex; align-items: center; gap: 12px; background: rgba(255,255,255,0.03); padding: 8px 16px; border-radius: 30px; border: 1px solid rgba(255,255,255,0.04); width: 85%; max-width: 320px; justify-content: space-between; transition: background 0.2s ease;">
+              <div style="display: flex; align-items: center; gap: 12px; overflow: hidden;">
+                <img id="upnext-art-thumb" src="/api/art/default" style="width: 28px; height: 28px; border-radius: 50%; object-fit: cover; border: 1px solid rgba(255,255,255,0.1); flex-shrink: 0;">
+                <div style="display: flex; flex-direction: column; overflow: hidden; white-space: nowrap;">
+                  <span id="upnext-track-title" style="font-size: 0.85rem; color: var(--text-primary); text-overflow: ellipsis; overflow: hidden; font-weight: 600;">Title</span>
+                  <span id="upnext-track-artist" style="font-size: 0.75rem; color: var(--text-secondary); text-overflow: ellipsis; overflow: hidden;">Artist</span>
+                </div>
+              </div>
+
+              <!-- Analogue Countdown Clock -->
+              <div style="position: relative; width: 28px; height: 28px; border-radius: 50%; background: rgba(0,0,0,0.2); border: 2px solid rgba(255,255,255,0.08); display: flex; align-items: center; justify-content: center; flex-shrink: 0; box-shadow: inset 0 0 4px rgba(0,0,0,0.5);">
+                
+                <!-- Inner progress circle -->
+                <svg width="28" height="28" style="position: absolute; top: -2px; left: -2px; transform: rotate(-90deg); overflow: visible;">
+                  <circle id="upnext-clock-ring" cx="14" cy="14" r="14" fill="none" stroke="var(--accent)" stroke-width="2" stroke-dasharray="87.964" stroke-dashoffset="0" style="transition: stroke-dashoffset 0.5s linear; opacity: 0.9; stroke-linecap: round;"></circle>
+                </svg>
+
+                <!-- Clock Center Pin -->
+                <div style="width: 4px; height: 4px; background: var(--text-primary); border-radius: 50%; position: absolute; z-index: 3; box-shadow: 0 0 2px rgba(0,0,0,0.8);"></div>
+                
+                <!-- Minute Hand (Spins 360deg over the whole song) -->
+                <div id="upnext-hand-minute" style="position: absolute; width: 2px; height: 8px; background: var(--text-primary); bottom: 50%; left: calc(50% - 1px); transform-origin: bottom center; transform: rotate(0deg); transition: transform 0.5s linear; border-radius: 1px; z-index: 2;"></div>
+                
+                <!-- Second Hand (Spins 360deg every 60 seconds) -->
+                <div id="upnext-hand-second" style="position: absolute; width: 1px; height: 11px; background: var(--accent); bottom: 50%; left: calc(50% - 0.5px); transform-origin: bottom center; transform: rotate(0deg); transition: transform 0.5s linear; border-radius: 1px; z-index: 1;"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Visualizer dock: bars and wave modes live here; radial mode moves onto the album art. -->
+          <div class="visualizer-dock" id="visualizer-dock">
+            <canvas id="mini-visualizer-canvas" style="width: 100%; height: 100%; display: block;"></canvas>
+          </div>
+
+        </div>
+
+        </div>
+      </aside>
+
+    </main>
+
+    <!-- UNIFIED IMMERSIVE NOW PLAYING LYRICS VIEW -->
+    <div id="lyrics-panel" class="lyrics-immersive-view" style="display: none;">
+      <!-- Ambient Dynamic Glow Backdrop -->
+      <div class="lyrics-ambient-bg" id="lyrics-ambient-glow"></div>
+
+      <!-- Top Navigator Bar (Static Header) -->
+      <header class="lyrics-top-nav">
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <button class="lyrics-back-btn" id="btn-lyrics-close" title="Close Lyrics (Esc or L)">
+            <i data-lucide="chevron-down"></i>
+            <span>Back to Library</span>
+          </button>
+          <button class="lyrics-back-btn" id="btn-lyrics-fullscreen" title="Toggle Fullscreen Display Mode (HD Monitor / TV)">
+            <i data-lucide="maximize"></i>
+            <span>Fullscreen</span>
+          </button>
+        </div>
+
+        <div class="lyrics-nav-meta">
+          <div class="lyrics-brand-badge">
+            <i data-lucide="waves" class="lyrics-brand-icon"></i>
+            <span class="lyrics-brand-name">AquaMusic</span>
+            <span class="lyrics-brand-version">v1.0.1</span>
+          </div>
+          <span class="lyrics-nav-dot">•</span>
+          <span class="lyrics-nav-badge-source">NOW PLAYING</span>
+        </div>
+
+        <div class="lyrics-nav-upnext" id="lyrics-nav-queue-peek" title="Up next in queue">
+          <span class="lyrics-upnext-prefix">Up Next:</span>
+          <span class="lyrics-upnext-name" id="lyrics-nav-upnext-title">—</span>
+        </div>
+      </header>
+
+      <!-- 2-Column Main Showcase -->
+      <div class="lyrics-showcase-container">
+        <!-- Left Column: Big Artwork, Metadata, Spectrum Canvas, & In-View Player Controls (Static Column) -->
+        <div class="lyrics-showcase-left">
+          <div class="lyrics-art-wrapper" id="lyrics-art-wrapper">
+            <div class="lyrics-art-frame">
+              <img id="lyrics-cover-art" src="/static/images/default-art.svg" onerror="this.src='/static/images/default-art.svg'" alt="Cover Art">
+              <div class="lyrics-art-glow-ring"></div>
+              <!-- Double-tap / like heart animation overlay -->
+              <div class="heart-tap-overlay" id="lyrics-heart-anim-overlay">
+                <i data-lucide="heart"></i>
+              </div>
+            </div>
+            <canvas class="art-visualizer-canvas lyrics-radial-canvas" id="lyrics-art-visualizer-canvas" aria-label="Radial audio visualizer"></canvas>
+          </div>
+
+          <div class="lyrics-meta-details">
+            <h1 id="lyrics-display-title" class="lyrics-title">No Track Playing</h1>
+            <h3 id="lyrics-display-artist" class="lyrics-artist">AquaMusic</h3>
+            <p id="lyrics-display-album" class="lyrics-album"></p>
+          </div>
+
+          <!-- Live Audio Spectrum Visualizer Canvas inside Lyrics -->
+          <div class="lyrics-spectrum-dock" id="lyrics-spectrum-dock">
+            <canvas id="lyrics-visualizer-canvas"></canvas>
+          </div>
+
+          <!-- Dedicated In-View Full Player Controls -->
+          <div class="lyrics-embedded-player">
+            <div class="lyrics-scrub-container">
+              <span id="lyrics-time-elapsed" class="lyrics-scrub-time">0:00</span>
+              <input type="range" id="lyrics-seek-bar" min="0" max="100" value="0" step="0.1" class="lyrics-slider">
+              <span id="lyrics-time-remaining" class="lyrics-scrub-time">0:00</span>
+            </div>
+
+            <div class="lyrics-controls-row">
+              <button class="lyrics-btn-action" id="lyrics-btn-like" title="Like Track">
+                <i data-lucide="heart"></i>
+              </button>
+              <button class="lyrics-btn-action" id="lyrics-btn-shuffle" title="Shuffle">
+                <i data-lucide="shuffle"></i>
+              </button>
+              <button class="lyrics-btn-action" id="lyrics-btn-prev" title="Previous Track">
+                <i data-lucide="skip-back"></i>
+              </button>
+              <button class="lyrics-btn-action lyrics-btn-playpause" id="lyrics-btn-play" title="Play / Pause">
+                <i data-lucide="play"></i>
+              </button>
+              <button class="lyrics-btn-action" id="lyrics-btn-next" title="Next Track">
+                <i data-lucide="skip-forward"></i>
+              </button>
+              <button class="lyrics-btn-action" id="lyrics-btn-repeat" title="Repeat Mode">
+                <i data-lucide="repeat"></i>
+              </button>
+              <button class="lyrics-btn-action" id="lyrics-btn-visualizer" title="Toggle Spectrum Mode">
+                <i data-lucide="activity"></i>
+              </button>
+            </div>
+
+            <div class="lyrics-volume-wrap">
+              <button class="lyrics-btn-action sm" id="lyrics-btn-mute" title="Mute/Unmute">
+                <i data-lucide="volume-2"></i>
+              </button>
+              <input type="range" id="lyrics-vol-slider" min="0" max="100" value="100" class="lyrics-slider volume">
+            </div>
+          </div>
+        </div>
+
+        <!-- Right Column: Synchronized High-Typography Scrolling Lyrics -->
+        <div class="lyrics-showcase-right">
+          <div class="lyrics-content" id="lyrics-content-scroller">
+            <div class="lyric-empty">
+              <i data-lucide="music-4"></i>
+              <span>Select a song to view lyrics</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Collapsible 10-Band EQ Panel -->
+    <aside id="eq-panel">
+      <div class="eq-header">
+        <h3>10-Band Equalizer</h3>
+        <button class="eq-close-btn" id="btn-eq-close" aria-label="Close Equalizer">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+
+      <div class="eq-controls-row">
+        <select class="eq-preset-select" id="eq-presets-dropdown">
+          <option value="flat">Flat</option>
+          <option value="bass-boost">Bass Boost</option>
+          <option value="treble-boost">Treble Boost</option>
+          <option value="pop">Pop</option>
+          <option value="rock">Rock</option>
+          <option value="jazz">Jazz</option>
+          <option value="classical">Classical</option>
+          <option value="electronic">Electronic</option>
+          <option value="hip-hop">Hip-Hop</option>
+          <option value="custom">Custom</option>
+        </select>
+        <button class="btn-eq-reset" id="btn-eq-reset-flat">Flat</button>
+      </div>
+
+      <!-- 10 Frequency Sliders -->
+      <div class="eq-sliders-grid" id="eq-sliders-container">
+        <!-- Sliders injected by eq.js -->
+      </div>
+
+      <div class="eq-info-text">
+        Adjust frequencies between -12dB and +12dB. Settings are saved automatically.
+      </div>
+    </aside>
+
+    <!-- Bottom Mini Player Bar (always visible) -->
+    <footer id="mini-player">
+      
+      <!-- Track Meta Detail (left) -->
+      <div class="player-details" id="player-details-trigger">
+        <img class="player-art" id="mini-player-art" src="/api/art/default" alt="Mini Album Art">
+        <div class="player-text">
+          <span class="player-title" id="mini-player-title">Not Playing</span>
+          <span class="player-artist" id="mini-player-artist">Select a song</span>
+        </div>
+      </div>
+
+      <!-- Playback Controls & Timeline (center) -->
+      <div class="player-controls-container">
+        <canvas class="player-visualizer-canvas" id="player-visualizer-canvas" aria-label="Audio visualizer"></canvas>
+        <div class="player-buttons">
+          <button class="control-btn" id="btn-shuffle" title="Shuffle (S)">
+            <i data-lucide="shuffle"></i>
+          </button>
+          <button class="control-btn" id="btn-autopilot" title="Autopilot (Quality Journey)" style="display: none;">
+            <i data-lucide="toggle-left"></i>
+          </button>
+          <button class="control-btn" id="btn-prev" title="Previous Track (P)">
+            <i data-lucide="skip-back"></i>
+          </button>
+          <button class="control-btn btn-play-pause" id="btn-play-pause" title="Play / Pause (Space)">
+            <i data-lucide="play" id="play-pause-icon"></i>
+          </button>
+          <button class="control-btn" id="btn-next" title="Next Track (N)">
+            <i data-lucide="skip-forward"></i>
+          </button>
+          <button class="control-btn" id="btn-repeat" title="Repeat Modes (R)" style="position: relative;">
+            <i data-lucide="repeat"></i>
+            <span class="repeat-one-badge" id="repeat-one-indicator" style="display: none;">1</span>
+          </button>
+        </div>
+
+        <div class="player-progress-bar">
+          <span class="progress-time" id="time-current">0:00</span>
+          <div class="progress-slider-wrapper" id="timeline-slider-container">
+            <div class="progress-slider-bg"></div>
+            <div class="progress-slider-fill" id="timeline-slider-fill"></div>
+            <div class="progress-slider-handle" id="timeline-slider-handle"></div>
+          </div>
+          <span class="progress-time" id="time-duration">0:00</span>
+        </div>
+      </div>
+
+      <!-- Secondary Tools & Vol (right) -->
+      <div class="player-tools">
+        <button class="control-btn" id="btn-eq-toggle" title="Equalizer Settings" aria-label="Open Equalizer">
+          <i data-lucide="sliders-horizontal"></i>
+        </button>
+        <button class="control-btn" id="btn-toggle-panel" title="Expand Now Playing (F)">
+          <i data-lucide="maximize-2"></i>
+        </button>
+        <button class="control-btn" id="btn-player-crossfade-toggle" title="Toggle Crossfade Transitions">
+          <i data-lucide="git-compare"></i>
+        </button>
+        
+        <div class="volume-wrapper">
+          <button class="control-btn" id="btn-mute" title="Mute (M)">
+            <i data-lucide="volume-2" id="volume-icon"></i>
+          </button>
+          <div class="volume-slider-wrapper" id="volume-slider-container">
+            <div class="volume-slider-bg"></div>
+            <div class="volume-slider-fill" id="volume-slider-fill" style="width: 80%;"></div>
+            <div class="volume-slider-handle" id="volume-slider-handle" style="left: 80%;"></div>
+          </div>
+        </div>
+      </div>
+
+    </footer>
+
+  </div>
+
+  <!-- Custom Context Menu Container -->
+  <nav id="context-menu" aria-label="Context Menu">
+    <!-- Context items injected dynamically -->
+  </nav>
+
+  <!-- Toast stack container -->
+  <div id="toast-container"></div>
+
+  <!-- BACKDROP SYSTEM MODALS -->
+  <div class="modal-backdrop" id="modal-overlay">
+    
+    <!-- MODAL A: Keyboard Shortcuts Cheat Sheet -->
+    <div class="modal-container" id="modal-shortcuts" style="display: none;">
+      <div class="modal-header">
+        <h3>Keyboard Shortcuts Help</h3>
+        <button class="modal-close-btn" onclick="window.keyboard.closeShortcuts()"><i data-lucide="x"></i></button>
+      </div>
+      <div class="modal-body">
+        <table class="shortcut-table">
+          <thead>
+            <tr>
+              <th>Key</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><kbd>Space</kbd></td><td>Play / Pause (soft fade transition)</td></tr>
+            <tr><td><kbd>←</kbd> / <kbd>→</kbd></td><td>Seek backwards / forwards 5 seconds</td></tr>
+            <tr><td><kbd>Shift</kbd> + <kbd>←</kbd> / <kbd>→</kbd></td><td>Seek backwards / forwards 30 seconds</td></tr>
+            <tr><td><kbd>↑</kbd> / <kbd>↓</kbd></td><td>Raise / Lower playback volume 5%</td></tr>
+            <tr><td><kbd>N</kbd></td><td>Skip to next queue track</td></tr>
+            <tr><td><kbd>P</kbd></td><td>Return to previous queue track</td></tr>
+            <tr><td><kbd>S</kbd></td><td>Toggle shuffling state</td></tr>
+            <tr><td><kbd>R</kbd></td><td>Cycle through repeat states (Off / All / One)</td></tr>
+            <tr><td><kbd>M</kbd></td><td>Toggle mute state</td></tr>
+            <tr><td><kbd>L</kbd></td><td>Show or hide Lyrics screen</td></tr>
+            <tr><td><kbd>E</kbd></td><td>Show or hide 10-Band Equalizer panel</td></tr>
+            <tr><td><kbd>F</kbd></td><td>Toggle fullscreen/expanded Now Playing panel</td></tr>
+            <tr><td><kbd>1</kbd> – <kbd>5</kbd></td><td>Rate currently playing track (1 to 5 Stars)</td></tr>
+            <tr><td><kbd>/</kbd></td><td>Focus search inputs</td></tr>
+            <tr><td><kbd>Escape</kbd></td><td>Close active popups / clear selections</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-primary" onclick="window.keyboard.closeShortcuts()">Got it</button>
+      </div>
+    </div>
+
+    <!-- MODAL B: Tag Editor Form -->
+    <div class="modal-container" id="modal-tageditor" style="display: none; max-width: 680px;">
+      <div class="modal-header">
+        <h3>Edit Track Metadata Tags</h3>
+        <button class="modal-close-btn" onclick="window.tagger.closeEditor()"><i data-lucide="x"></i></button>
+      </div>
+      <div class="modal-body">
+        <div class="tag-editor-layout">
+          <div class="tag-editor-art-col">
+            <img class="tag-editor-preview-art" id="tag-edit-art-preview" src="/api/art/default" alt="Cover Art Preview">
+            <button class="tag-editor-art-btn" id="btn-tag-change-art">Change Artwork</button>
+            <button class="tag-editor-art-btn" id="btn-tag-remove-art" style="background-color: var(--bg-surface-3); color: var(--danger);">Remove Art</button>
+            <input type="file" id="tag-art-file-picker" accept="image/jpeg,image/png" style="display: none;">
+          </div>
+          
+          <form class="tag-editor-form" id="tag-editor-form" onsubmit="event.preventDefault();">
+            <div class="form-group form-group-full">
+              <label for="tag-input-title">Title</label>
+              <input type="text" id="tag-input-title" required>
+            </div>
+            <div class="form-group">
+              <label for="tag-input-artist">Artist</label>
+              <input type="text" id="tag-input-artist">
+            </div>
+            <div class="form-group">
+              <label for="tag-input-album">Album</label>
+              <input type="text" id="tag-input-album">
+            </div>
+            <div class="form-group">
+              <label for="tag-input-albumartist">Album Artist</label>
+              <input type="text" id="tag-input-albumartist">
+            </div>
+            <div class="form-group">
+              <label for="tag-input-genre">Genre</label>
+              <input type="text" id="tag-input-genre">
+            </div>
+            <div class="form-group">
+              <label for="tag-input-year">Year</label>
+              <input type="text" id="tag-input-year">
+            </div>
+            <div class="form-group">
+              <label for="tag-input-track">Track Number</label>
+              <input type="text" id="tag-input-track">
+            </div>
+            <div class="form-group">
+              <label for="tag-input-disc">Disc Number</label>
+              <input type="text" id="tag-input-disc">
+            </div>
+            <div class="form-group">
+              <label for="tag-input-bpm">BPM</label>
+              <input type="text" id="tag-input-bpm">
+            </div>
+            <div class="form-group form-group-full">
+              <label for="tag-input-composer">Composer</label>
+              <input type="text" id="tag-input-composer">
+            </div>
+            <div class="form-group form-group-full">
+              <label for="tag-input-comment">Comment</label>
+              <input type="text" id="tag-input-comment">
+            </div>
+          </form>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-eq-reset" onclick="window.tagger.closeEditor()" style="background-color: transparent;">Cancel</button>
+        <button class="btn-primary" id="btn-tag-editor-save">Save Changes</button>
+      </div>
+    </div>
+
+    <!-- MODAL C: Full Track Details Metadata Sheet -->
+    <div class="modal-container" id="modal-trackinfo" style="display: none;">
+      <div class="modal-header">
+        <h3>Full Track Specifications</h3>
+        <button class="modal-close-btn" onclick="window.contextMenu.closeTrackInfo()"><i data-lucide="x"></i></button>
+      </div>
+      <div class="modal-body">
+        <div class="track-info-grid" id="track-info-specs-grid">
+          <!-- Specification rows injected here -->
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-primary" onclick="window.contextMenu.closeTrackInfo()">Close</button>
+      </div>
+    </div>
+
+  <div class="modal-container" id="modal-new-playlist" style="display: none;">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3>Create New Playlist</h3>
+        <button class="modal-close-btn" data-modal-close="modal-new-playlist">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label>Playlist Name</label>
+          <input type="text" id="input-new-playlist-name" placeholder="e.g. Summer Vibes">
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-primary" id="btn-create-playlist-confirm">Create</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL D: Settings Panel -->
+    <div class="modal-container" id="modal-settings" style="display: none;">
+      <div class="modal-header">
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <i data-lucide="sliders" style="width: 18px; height: 18px; color: var(--accent);"></i>
+          <h3 style="margin: 0; font-size: 1.05rem;">AquaMusic Settings</h3>
+        </div>
+        <button class="modal-close-btn" id="btn-settings-close">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+      <div class="modal-body settings-modal-body">
+
+        <!-- Playback Preferences -->
+        <div class="settings-section">
+          <span class="settings-section-title">Playback Engine</span>
+          
+          <div class="settings-row">
+            <div class="settings-row-text">
+              <div class="settings-row-title">Crossfade Transitions</div>
+              <div class="settings-row-desc">Seamless blend between consecutive tracks</div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="setting-crossfade-enabled" checked>
+              <span class="slider-round"></span>
+            </label>
+          </div>
+
+          <div class="settings-row settings-slider-row">
+            <div class="settings-row-text">
+              <div class="settings-row-title">Crossfade Duration</div>
+              <div class="settings-row-desc">Transition cross-fade overlap time</div>
+            </div>
+            <div class="settings-slider-wrap">
+              <input type="range" id="setting-crossfade-slider" min="1" max="10" value="5">
+              <span class="settings-pill-val" id="setting-crossfade-val">5s</span>
+            </div>
+          </div>
+
+          <div class="settings-row">
+            <div class="settings-row-text">
+              <div class="settings-row-title">Plexamp Sweet Fades</div>
+              <div class="settings-row-desc">Smart volume ramping and beat-matched curves</div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="setting-sweet-fades" checked>
+              <span class="slider-round"></span>
+            </label>
+          </div>
+
+          <div class="settings-row">
+            <div class="settings-row-text">
+              <div class="settings-row-title">Gapless Pre-buffering</div>
+              <div class="settings-row-desc">Pre-decode next track in background to prevent pauses</div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="setting-gapless" checked>
+              <span class="slider-round"></span>
+            </label>
+          </div>
+
+          <div class="settings-row">
+            <div class="settings-row-text">
+              <div class="settings-row-title">ReplayGain Normalization</div>
+              <div class="settings-row-desc">Balance loudness between quiet and loud tracks</div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="setting-replaygain" checked>
+              <span class="slider-round"></span>
+            </label>
+          </div>
+
+          <div class="settings-row">
+            <div class="settings-row-text">
+              <div class="settings-row-title">Mono Audio Output</div>
+              <div class="settings-row-desc">Downmix stereo channels for single speakers/headphones</div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="setting-mono-output">
+              <span class="slider-round"></span>
+            </label>
+          </div>
+
+          <div class="settings-row">
+            <div class="settings-row-text">
+              <div class="settings-row-title">DJ Autopilot Mode</div>
+              <div class="settings-row-desc">Pure acoustic vibe matching: tempo beat grids (&plusmn;8 BPM harmonic sync), pacing curve, and audio fidelity</div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="setting-autopilot-enabled">
+              <span class="slider-round"></span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Display & Screen Keep-Awake -->
+        <div class="settings-section">
+          <span class="settings-section-title">Display & Screen Control</span>
+
+          <div class="settings-row">
+            <div class="settings-row-text">
+              <div class="settings-row-title" style="display: flex; align-items: center; gap: 8px;">
+                <span>Keep Screen Awake</span>
+                <span class="settings-pill-val" id="setting-keep-awake-status" style="font-size: 0.68rem; padding: 2px 7px;">Active</span>
+              </div>
+              <div class="settings-row-desc">Prevents display from sleeping, dimming, or locking while AquaMusic is open</div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="setting-keep-awake" checked>
+              <span class="slider-round"></span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Appearance & Themes -->
+        <div class="settings-section">
+          <span class="settings-section-title">Visual Customization</span>
+
+          <div class="settings-row">
+            <div class="settings-row-text">
+              <div class="settings-row-title">Compact Table View</div>
+              <div class="settings-row-desc">Dense 40px rows for extensive libraries</div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="setting-compact-mode">
+              <span class="slider-round"></span>
+            </label>
+          </div>
+
+          <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 6px;">
+            <div class="settings-row-title" style="font-size: 0.82rem; color: var(--text-secondary);">Color Palette & Theme</div>
+            <div class="theme-picker-grid" id="setting-theme-picker">
+              <div class="theme-card" data-theme-val="dark-violet">
+                <span class="theme-swatch" style="background: linear-gradient(135deg, #0f0a1c 50%, #7b42f6 50%);"></span>
+                <span class="theme-card-name">Dark Violet</span>
+              </div>
+              <div class="theme-card" data-theme-val="midnight-blue">
+                <span class="theme-swatch" style="background: linear-gradient(135deg, #080b10 50%, #00d2ff 50%);"></span>
+                <span class="theme-card-name">Midnight</span>
+              </div>
+              <div class="theme-card" data-theme-val="carbon">
+                <span class="theme-swatch" style="background: linear-gradient(135deg, #050505 50%, #ffffff 50%);"></span>
+                <span class="theme-card-name">Carbon</span>
+              </div>
+              <div class="theme-card" data-theme-val="nord">
+                <span class="theme-swatch" style="background: linear-gradient(135deg, #2e3440 50%, #88c0d0 50%);"></span>
+                <span class="theme-card-name">Nord</span>
+              </div>
+              <div class="theme-card" data-theme-val="light-pure">
+                <span class="theme-swatch" style="background: linear-gradient(135deg, #ffffff 50%, #7c6af7 50%);"></span>
+                <span class="theme-card-name">Light</span>
+              </div>
+              <div class="theme-card" data-theme-val="dynamic" title="Dynamic Glasswater: Colors entire system to match song artwork with translucent glasswater caustic effects">
+                <span class="theme-swatch" style="background: linear-gradient(135deg, #070d18 10%, #38bdf8 50%, #0284c7 80%, #0f172a 100%);"></span>
+                <span class="theme-card-name">Glasswater</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-row" style="margin-top: 10px;">
+            <div class="settings-row-info">
+              <span class="settings-row-label">Dynamic Glasswater Theme</span>
+              <span class="settings-row-desc">Liquid glasswater backdrop & caustic glow dynamically derived from the active track artwork</span>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="setting-dynamic-toggle">
+              <span class="slider-round"></span>
+            </label>
+          </div>
+
+          <!-- Dynamic Glasswater Live Palette Swatches -->
+          <div id="dynamic-options-panel" style="display: none; flex-direction: column; gap: 8px; margin-top: 8px; padding: 12px 14px; background: var(--bg-surface-3); border: 1px solid var(--border); border-radius: 10px;">
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+              <span style="font-size: 0.78rem; font-weight: 600; color: var(--text-primary);">Glasswater Hydro Palette</span>
+              <div id="d2-swatches-preview" style="display: flex; gap: 8px; align-items: center;">
+                <span id="d2-swatch-1" title="Primary Hydro Accent" style="width: 18px; height: 18px; border-radius: 50%; background: var(--accent); border: 1.5px solid rgba(255,255,255,0.4); box-shadow: 0 0 8px var(--accent-glow);"></span>
+                <span id="d2-swatch-2" title="Harmonic Water Caustic" style="width: 18px; height: 18px; border-radius: 50%; background: var(--accent-2, var(--accent)); border: 1.5px solid rgba(255,255,255,0.4);"></span>
+                <span id="d2-swatch-3" title="Deep Hydro Depth" style="width: 18px; height: 18px; border-radius: 50%; background: var(--accent-3, var(--accent)); border: 1.5px solid rgba(255,255,255,0.4);"></span>
+              </div>
+            </div>
+            <div style="font-size: 0.72rem; color: var(--text-muted); line-height: 1.4;">
+              Pure glasswater translucency with auto-balanced color depth, preserving crisp text legibility and caustic reflections.
+            </div>
+          </div>
+        </div>
+
+        <!-- Safe Download Folder -->
+        <div class="settings-section">
+          <span class="settings-section-title">Safe Download Folder</span>
+          <p style="font-size: 0.78rem; color: var(--text-secondary); margin: 2px 0 10px; line-height: 1.45;">
+            Designated safe directory for downloaded YouTube music. Files are saved as high-quality MP3s with embedded artwork, tags, and synced lyrics.
+          </p>
+          <div style="display: flex; gap: 8px;">
+            <input type="text" id="setting-safe-folder-input" style="flex: 1; padding: 8px 12px; background: var(--bg-surface-3); border: 1px solid var(--border); border-radius: var(--border-radius); color: var(--text-primary); font-size: 0.8rem;" placeholder="/home/.../Music/AquaMusic/Downloads">
+            <button class="btn-primary" id="btn-save-safe-folder" style="padding: 8px 16px; font-size: 0.8rem; white-space: nowrap;">Save Folder</button>
+          </div>
+          <div id="setting-safe-folder-status" style="font-size: 0.75rem; color: var(--text-muted); margin-top: 6px;"></div>
+        </div>
+
+        <!-- Lyrics Analysis & Multi-Tier Batch Fetcher -->
+        <div class="settings-section" id="section-admin-lyrics">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+            <span class="settings-section-title" style="margin-bottom: 0;">Synchronized Lyrics Engine</span>
+            <span class="settings-pill-val" style="font-size: 0.68rem; padding: 2px 8px; background: rgba(56, 189, 248, 0.15); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.3);">4-Tier Resilient Waterfall</span>
+          </div>
+          <p style="font-size: 0.76rem; color: var(--text-secondary); margin: 4px 0 8px; line-height: 1.45;">
+            Automatic synchronized fallback cascade: <strong>LRCLIB</strong> &bull; <strong>Kugou Music</strong> &bull; <strong>NetEase Cloud</strong> &bull; <strong>Megalobiz</strong>. Automatically caches timed LRC files to disk.
+          </p>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+            <button class="btn-primary" id="btn-lyrics-analyze" style="padding: 8px 14px; font-size: 0.8rem;">
+              <i data-lucide="bar-chart-2"></i>
+              <span>Analyze Library Lyrics</span>
+            </button>
+            <button class="btn-secondary" id="btn-lyrics-batch-fetch" style="padding: 8px 14px; font-size: 0.8rem; display: none;">
+              <i data-lucide="download-cloud"></i>
+              <span>Fetch Missing Lyrics (All 4 Providers)</span>
+            </button>
+          </div>
+          <div id="lyrics-analysis-results" style="display: none; margin-top: 10px; padding: 10px 12px; background: var(--bg-surface-3); border-radius: var(--border-radius); border: 1px solid var(--border);">
+            <div id="lyrics-analysis-stats" style="font-size: 0.82rem; font-weight: 600; color: var(--text-primary); margin-bottom: 6px;"></div>
+            <div style="height: 6px; background: var(--bg-surface-2); border-radius: 3px; overflow: hidden; margin-bottom: 6px;">
+              <div id="lyrics-analysis-bar" style="height: 100%; width: 0%; background: var(--accent); transition: width 0.3s ease;"></div>
+            </div>
+            <div id="lyrics-analysis-summary" style="font-size: 0.74rem; color: var(--text-muted);"></div>
+          </div>
+        </div>
+
+        <!-- Network Sharing & Guest Access Control -->
+        <div class="settings-section" id="section-admin-sharing">
+          <span class="settings-section-title">Network Sharing & Access Control</span>
+          <div class="settings-row">
+            <div class="settings-row-text">
+              <div class="settings-row-title">Share on Local Network (Port 80)</div>
+              <div class="settings-row-desc">Allow nearby devices/phones to access music via Port 80 with access approval</div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="setting-share-enabled">
+              <span class="slider-round"></span>
+            </label>
+          </div>
+          <div id="setting-share-fields" style="display: none; flex-direction: column; gap: 8px; margin-top: 10px;">
+            <div id="setting-share-links" style="font-size: 0.78rem; color: var(--accent); word-break: break-all; padding: 8px 10px; background: var(--bg-surface-3); border-radius: var(--border-radius); border: 1px solid var(--border);"></div>
+          </div>
+
+          <div class="settings-row" style="margin-top: 8px;">
+            <div class="settings-row-text">
+              <div class="settings-row-title">Open Port 5000 to External Network</div>
+              <div class="settings-row-desc">Warning: Grants full administrator powers (settings, library modification) to external devices</div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="setting-external-admin">
+              <span class="slider-round"></span>
+            </label>
+          </div>
+          <div id="setting-ext-admin-fields" style="display: none; flex-direction: column; gap: 8px; margin-top: 8px;">
+            <div id="setting-ext-admin-links" style="font-size: 0.78rem; color: #38bdf8; word-break: break-all; padding: 8px 10px; background: var(--bg-surface-3); border-radius: var(--border-radius); border: 1px solid var(--border);"></div>
+          </div>
+
+          <!-- Connected Guest Sessions List -->
+          <div id="setting-sessions-container" style="margin-top: 12px; padding: 12px; background: var(--bg-surface-3); border-radius: var(--border-radius); border: 1px solid var(--border);">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+              <span style="font-size: 0.8rem; font-weight: 700; color: var(--text-primary);">Connected Guest Sessions</span>
+              <button id="btn-refresh-sessions" style="background: none; border: none; color: var(--accent); font-size: 0.75rem; cursor: pointer; font-weight: 600;">Refresh</button>
+            </div>
+            <div id="setting-sessions-list" style="font-size: 0.76rem; color: var(--text-muted);">No active guest sessions.</div>
+          </div>
+        </div>
+
+        <!-- Library Maintenance & Storage -->
+        <div class="settings-section">
+          <span class="settings-section-title">Library Maintenance</span>
+          <div style="display: flex; flex-direction: column; gap: 10px;">
+            <button class="settings-action-card-btn" id="btn-settings-prune">
+              <div class="settings-action-icon" style="background: rgba(59, 130, 246, 0.15); color: #60a5fa;">
+                <i data-lucide="scan-line"></i>
+              </div>
+              <div class="settings-action-info">
+                <div class="settings-action-name">Prune Missing & Deleted Files</div>
+                <div class="settings-action-desc">Clean up library entries for songs deleted manually from disk or safe folder</div>
+              </div>
+            </button>
+
+            <button class="settings-action-card-btn danger" id="btn-settings-clear">
+              <div class="settings-action-icon" style="background: rgba(239, 68, 68, 0.15); color: #f87171;">
+                <i data-lucide="trash-2"></i>
+              </div>
+              <div class="settings-action-info">
+                <div class="settings-action-name">Reset & Clear All Local Data</div>
+                <div class="settings-action-desc">Completely reset application index without deleting your audio files</div>
+              </div>
+            </button>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- MODAL E: Folder Selector for Local Music Import -->
+    <div class="modal-container" id="modal-folder-selector" style="display: none; max-width: 480px;">
+      <div class="modal-header" style="display:flex; justify-content:space-between; align-items:center;">
+        <div style="display:flex; align-items:center; gap:12px;">
+          <h3 style="margin:0;">Select Music Folder</h3>
+          <button class="btn-filter-toggle" id="btn-auto-search-folders" style="padding:4px 8px; font-size:0.75rem;"><i data-lucide="search" style="width:12px;height:12px;"></i> Auto-Search Home</button>
+        </div>
+        <button class="modal-close-btn" onclick="window.playlists.closeFolderSelector()"><i data-lucide="x"></i></button>
+      </div>
+      <div class="modal-body">
+        <div class="folder-tree-path" id="selector-breadcrumbs">
+          <!-- Path breadcrumbs -->
+        </div>
+        <div class="folder-node-list" id="selector-nodes" style="max-height: 320px; overflow-y: auto;">
+          <!-- Folder nodes list -->
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-eq-reset" onclick="window.playlists.closeFolderSelector()" style="background-color: transparent;">Cancel</button>
+        <button class="btn-primary" id="btn-confirm-folder-select">Select Folder</button>
+      </div>
+    </div>
+
+    <!-- MODAL D: Global Dialog System (Replacing alert/confirm/prompt) -->
+    <div class="modal-container" id="modal-dialog" style="display: none; max-width: 400px; box-shadow: 0 10px 40px rgba(0,0,0,0.8); border: 1px solid var(--border-strong);">
+      <div class="modal-header" style="border-bottom: none; padding-bottom: 0;">
+        <h3 id="dialog-title" style="font-size: 1.25rem;">Confirm Action</h3>
+      </div>
+      <div class="modal-body" style="padding: 16px 20px;">
+        <p id="dialog-message" style="margin-bottom: 16px; color: var(--text-secondary); line-height: 1.5; font-size: 0.95rem;"></p>
+        <div id="dialog-input-container" style="display: none;">
+          <input type="text" id="dialog-input" style="width: 100%;" placeholder="Enter value...">
+        </div>
+      </div>
+      <div class="modal-footer" style="border-top: none; padding-top: 0;">
+        <button class="btn-eq-reset" id="dialog-btn-cancel" style="background-color: transparent;">Cancel</button>
+        <button class="btn-primary" id="dialog-btn-confirm">Confirm</button>
+      </div>
+    </div>
+
+    <!-- MODAL E: Guest Access Request Modal (Port 80) -->
+    <div class="modal-container" id="modal-access-request" style="display: none; max-width: 440px; box-shadow: 0 16px 50px rgba(0,0,0,0.85); border: 1px solid var(--accent-glow);">
+      <div class="modal-header">
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <div style="width: 32px; height: 32px; border-radius: 50%; background: var(--accent-dim); display: flex; align-items: center; justify-content: center; border: 1px solid var(--accent);">
+            <i data-lucide="shield-alert" style="width: 18px; height: 18px; color: var(--accent);"></i>
+          </div>
+          <h3 style="font-size: 1.15rem; margin: 0;">Network Audio Access</h3>
+        </div>
+      </div>
+      <div class="modal-body" style="padding: 20px 24px;">
+        <p style="color: var(--text-secondary); line-height: 1.5; font-size: 0.92rem; margin-bottom: 16px;">
+          You are connecting to <strong>AquaMusic</strong> on the local network. Access permission from the Host device is required to stream and listen to music.
+        </p>
+        <div style="background: var(--bg-surface-2); border: 1px solid var(--border); border-radius: var(--border-radius-md); padding: 12px 16px; margin-bottom: 18px;">
+          <div style="font-size: 0.75rem; color: var(--text-muted); text-transform: uppercase; font-weight: 700; letter-spacing: 0.05em; margin-bottom: 4px;">Your Device IP</div>
+          <div id="access-request-client-ip" style="font-size: 1.05rem; font-weight: 700; color: var(--accent); font-family: monospace;">127.0.0.1</div>
+        </div>
+        <div id="access-request-spinner-box" style="display: none; text-align: center; padding: 16px 0;">
+          <div class="loader" style="width: 40px; height: 40px; margin: 0 auto 12px;"></div>
+          <div id="access-request-status-text" style="font-size: 0.9rem; font-weight: 600; color: var(--text-primary);">Waiting for Host approval...</div>
+          <div style="font-size: 0.78rem; color: var(--text-muted); margin-top: 4px;">The Host has been notified with your IP.</div>
+        </div>
+      </div>
+      <div class="modal-footer" id="access-request-footer">
+        <button class="btn-primary" id="btn-send-access-request" style="width: 100%; justify-content: center; padding: 10px 18px; font-weight: 700;">
+          <i data-lucide="send"></i>
+          <span>Send Access Request to Host</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- MODAL F: Host Permission Notification Dialog (Port 5000) -->
+    <div class="modal-container" id="modal-host-approval" style="display: none; max-width: 460px; box-shadow: 0 16px 50px rgba(0,0,0,0.9); border: 2px solid var(--accent);">
+      <div class="modal-header">
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <div style="width: 34px; height: 34px; border-radius: 50%; background: var(--accent-dim); display: flex; align-items: center; justify-content: center; border: 1px solid var(--accent-glow);">
+            <i data-lucide="bell-ring" style="width: 18px; height: 18px; color: var(--accent);"></i>
+          </div>
+          <h3 style="font-size: 1.15rem; margin: 0;">Device Access Request</h3>
+        </div>
+      </div>
+      <div class="modal-body" style="padding: 20px 24px;">
+        <p style="color: var(--text-secondary); line-height: 1.5; font-size: 0.92rem; margin-bottom: 14px;">
+          A device on your local network is requesting permission to access AquaMusic:
+        </p>
+        <div style="background: var(--bg-surface-2); border: 1px solid var(--border); border-radius: var(--border-radius-md); padding: 12px 16px; margin-bottom: 16px;">
+          <div style="display: flex; justify-content: space-between; align-items: center;">
+            <span style="font-size: 0.78rem; color: var(--text-muted); font-weight: 700;">REQUESTING IP:</span>
+            <span id="host-approval-ip" style="font-size: 1.05rem; font-weight: 800; color: var(--accent); font-family: monospace;">192.168.1.50</span>
+          </div>
+        </div>
+        <div style="margin-bottom: 18px;">
+          <label style="display: block; font-size: 0.8rem; font-weight: 700; color: var(--text-secondary); margin-bottom: 6px;">Grant Session Duration:</label>
+          <select id="host-approval-duration" class="eq-preset-select" style="width: 100%;">
+            <option value="lifetime">Lifetime (until revoked)</option>
+            <option value="24h">24 Hours</option>
+            <option value="4h">4 Hours</option>
+            <option value="1h">1 Hour</option>
+            <option value="30m">30 Minutes</option>
+          </select>
+        </div>
+      </div>
+      <div class="modal-footer" style="display: flex; gap: 12px; justify-content: flex-end;">
+        <button class="btn-eq-reset" id="btn-host-deny" style="background-color: var(--bg-surface-3); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.4);">Deny</button>
+        <button class="btn-primary" id="btn-host-approve" style="background-color: #10b981; border-color: #10b981; color: white;">
+          <i data-lucide="check"></i>
+          <span>Approve Access</span>
+        </button>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Core JavaScript modules loaded sequentially -->
+  <script src="/static/js/api.js?v=71"></script>
+  <script src="/static/js/access.js?v=71"></script>
+  <script src="/static/js/persistence.js?v=71"></script>
+  <script src="/static/js/toast.js?v=71"></script>
+  <script src="/static/js/themes.js?v=71"></script>
+  <script src="/static/js/ratings.js?v=71"></script>
+  <script src="/static/js/tagger.js?v=71"></script>
+  <script src="/static/js/lyrics.js?v=71"></script>
+  <script src="/static/js/sleep-timer.js?v=71"></script>
+  <script src="/static/js/eq.js?v=71"></script>
+  <script src="/static/js/playlists.js?v=71"></script>
+  <script src="/static/js/waveform.js?v=71"></script>
+  <script src="/static/js/visualizer.js?v=71"></script>
+  <script src="/static/js/player.js?v=71"></script>
+  <script src="/static/js/library.js?v=71"></script>
+  <script src="/static/js/views.js?v=71"></script>
+  <script src="/static/js/wakelock.js?v=71"></script>
+  <script src="/static/js/settings.js?v=71"></script>
+  <script src="/static/js/keyboard.js?v=71"></script>
+  <script src="/static/js/dialog.js?v=71"></script>
+  <script src="/static/js/context-menu.js?v=71"></script>
+  <script src="/static/js/main.js?v=71"></script>
+
+</body>
+</html>

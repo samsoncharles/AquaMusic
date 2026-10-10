@@ -3,12 +3,19 @@
 .lyrics-immersive-view {
   position: fixed;
   inset: 0;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 100vh;
+  max-height: 100vh;
   z-index: 1500;
   display: flex;
   flex-direction: column;
   background-color: var(--bg-base);
   color: var(--text-primary);
   overflow: hidden;
+  margin: 0;
+  padding: 0;
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.3s cubic-bezier(0.16, 1, 0.3, 1), background-color var(--transition-speed, 0.25s) ease;
@@ -52,13 +59,14 @@
   opacity: 0.85;
 }
 
-/* Top Navigator Bar - Fixed Static Header */
+/* Top Navigator Bar - Static Header pinned to top of view */
 .lyrics-top-nav {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
+  position: relative;
+  flex-shrink: 0;
+  width: 100%;
   height: 60px;
+  box-sizing: border-box;
+  margin: 0;
   z-index: 50;
   display: flex;
   align-items: center;
@@ -179,13 +187,34 @@
   text-overflow: ellipsis;
 }
 
-/* 2-Column Showcase Grid - Fixed Below Header */
+/* Lyrics Provider Attribution Pill in Top Bar */
+.lyrics-provider-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--accent-dim);
+  border: 1px solid var(--accent-glow);
+  color: var(--accent);
+  padding: 3px 10px;
+  border-radius: 14px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.lyrics-provider-pill i {
+  width: 12px;
+  height: 12px;
+}
+
+/* 2-Column Showcase Grid - Flexible Content Below Header */
 .lyrics-showcase-container {
-  position: absolute;
-  top: 60px;
-  bottom: 0;
-  left: 0;
-  right: 0;
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  box-sizing: border-box;
   z-index: 10;
   display: grid;
   grid-template-columns: minmax(340px, 420px) 1fr;
@@ -390,14 +419,16 @@
 
 .lyrics-btn-action.active,
 .lyrics-btn-action.liked {
-  color: var(--accent);
+  color: var(--accent) !important;
   background: var(--accent-dim);
-  filter: drop-shadow(0 0 6px var(--accent-glow));
+  filter: drop-shadow(0 0 8px var(--accent-glow));
 }
 
-.lyrics-btn-action.liked svg {
-  fill: var(--accent);
-  stroke: var(--accent);
+.lyrics-btn-action.liked svg,
+.lyrics-btn-action.liked i {
+  fill: var(--accent) !important;
+  stroke: var(--accent) !important;
+  color: var(--accent) !important;
 }
 
 .lyrics-btn-playpause {
@@ -470,6 +501,7 @@
 }
 
 .lyric-line {
+  font-family: var(--font-ui);
   font-size: 1.62rem;
   font-weight: 600;
   color: var(--text-primary);
@@ -546,39 +578,241 @@
   color: var(--text-muted);
 }
 
-/* Responsive adjustments */
+/* Responsive adjustments for Mobile & Android APK */
 @media (max-width: 960px) {
-  .lyrics-showcase-container {
-    grid-template-columns: 1fr;
-    overflow-y: auto;
-    gap: 24px;
-    padding: 16px 20px 36px;
+  .lyrics-top-nav {
+    padding: 0 16px;
+    height: 52px;
   }
 
+  .lyrics-brand-badge,
+  .lyrics-nav-upnext {
+    display: none; /* Minimal top nav on mobile */
+  }
+
+  .lyrics-showcase-container {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    padding: 8px 12px 16px;
+    gap: 12px;
+    overflow: hidden; /* Container never scrolls; lyrics-content is the dedicated scroll container */
+  }
+
+  /* Compact header card for left column on mobile */
   .lyrics-showcase-left {
     height: auto;
-    overflow: visible;
+    max-height: 150px;
+    flex-shrink: 0;
+    display: grid;
+    grid-template-columns: 68px 1fr;
+    grid-template-rows: auto auto;
+    column-gap: 14px;
+    row-gap: 6px;
+    padding: 8px 12px;
+    background: color-mix(in srgb, var(--bg-surface) 85%, transparent);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    text-align: left;
+    align-items: center;
+    overflow: hidden;
+  }
+
+  .lyrics-art-wrapper {
+    grid-row: 1 / span 2;
+    grid-column: 1;
+    width: 68px;
+    height: 68px;
+    margin: 0;
   }
 
   .lyrics-art-frame {
-    width: 170px;
+    width: 68px;
+    height: 68px;
+    border-radius: 12px;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
   }
 
+  .lyrics-radial-canvas,
+  .lyrics-spectrum-dock {
+    display: none; /* Save GPU & battery on mobile */
+  }
+
+  .lyrics-meta-details {
+    grid-column: 2;
+    grid-row: 1;
+    padding: 0;
+    text-align: left;
+  }
+
+  .lyrics-title {
+    font-size: 1.05rem;
+  }
+
+  .lyrics-artist {
+    font-size: 0.82rem;
+  }
+
+  .lyrics-album {
+    display: none;
+  }
+
+  .lyrics-embedded-player {
+    grid-column: 2;
+    grid-row: 2;
+    background: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    border: none;
+    padding: 0;
+    box-shadow: none;
+    gap: 4px;
+  }
+
+  .lyrics-controls-row {
+    gap: 8px;
+    justify-content: flex-start;
+  }
+
+  .lyrics-btn-action {
+    width: 28px;
+    height: 28px;
+  }
+
+  .lyrics-btn-playpause {
+    width: 36px;
+    height: 36px;
+  }
+
+  .lyrics-volume-wrap,
+  #lyrics-btn-visualizer,
+  #lyrics-btn-repeat,
+  #lyrics-btn-shuffle {
+    display: none;
+  }
+
+  /* Right column fills remaining vertical viewport */
+  .lyrics-showcase-right {
+    flex: 1;
+    min-height: 0;
+    height: 100%;
+    overflow: hidden;
+  }
+
+  /* Dedicated scrolling container on mobile */
   .lyrics-content {
-    padding: 20px 8px;
+    flex: 1;
+    height: 100%;
+    min-height: 0;
+    overflow-y: auto !important;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+    padding: 30vh 12px 35vh;
     text-align: center;
-    height: auto;
-    overflow: visible;
+    gap: 14px;
+    scrollbar-width: none;
   }
 
   .lyric-line {
-    font-size: 1.2rem;
-    max-width: 100%;
+    font-size: 1.22rem;
+    padding: 10px 14px;
     text-align: center;
+    max-width: 100%;
+    transform-origin: center center;
+    border-left: none;
+    border-bottom: 2px solid transparent;
   }
 
   .lyric-line.active {
-    font-size: 1.5rem;
-    transform: scale(1.02);
+    font-size: 1.42rem;
+    transform: scale(1.04);
+    border-left: none;
+    border-bottom: 2px solid var(--accent);
   }
 }
+
+/* Dynamic Light Theme Lyrics Resolution (Resolves All Low-Contrast Conflicts) */
+[data-theme="dynamic-light"] .lyrics-ambient-bg {
+  filter: blur(88px) brightness(1.08) saturate(1.3);
+  opacity: 0.35;
+}
+
+[data-theme="dynamic-light"] .lyrics-immersive-view {
+  background-color: var(--bg-base);
+  color: #0f172a;
+}
+
+[data-theme="dynamic-light"] .lyrics-top-nav {
+  background: color-mix(in srgb, var(--bg-surface) 90%, transparent);
+  border-bottom: 1px solid var(--border);
+}
+
+[data-theme="dynamic-light"] .lyrics-back-btn {
+  background: var(--bg-surface-2);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+}
+
+[data-theme="dynamic-light"] .lyrics-title {
+  color: #0f172a;
+}
+
+[data-theme="dynamic-light"] .lyrics-artist {
+  color: #334155;
+}
+
+[data-theme="dynamic-light"] .lyrics-album {
+  color: #64748b;
+}
+
+[data-theme="dynamic-light"] .lyrics-btn-action {
+  color: #475569;
+}
+
+[data-theme="dynamic-light"] .lyrics-btn-action:hover {
+  color: #0f172a;
+  background: var(--bg-surface-2);
+}
+
+[data-theme="dynamic-light"] .lyrics-btn-action.active,
+[data-theme="dynamic-light"] .lyrics-btn-action.liked {
+  color: var(--accent) !important;
+  background: var(--accent-dim);
+}
+
+[data-theme="dynamic-light"] .lyrics-scrub-time {
+  color: #475569;
+}
+
+[data-theme="dynamic-light"] .lyric-line {
+  color: #334155;
+  opacity: 0.65;
+}
+
+[data-theme="dynamic-light"] .lyric-line:hover {
+  color: #0f172a;
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.65);
+}
+
+[data-theme="dynamic-light"] .lyric-line.active {
+  color: #0f172a !important;
+  background: color-mix(in srgb, var(--accent) 18%, #ffffff) !important;
+  border-left: 4px solid var(--accent) !important;
+  box-shadow: 0 4px 20px var(--accent-dim) !important;
+  text-shadow: none !important;
+}
+
+[data-theme="dynamic-light"] .lyric-line.passed {
+  opacity: 0.45;
+  color: #64748b;
+}
+
+[data-theme="dynamic-light"] .lyric-plain-text {
+  color: #0f172a;
+}
+

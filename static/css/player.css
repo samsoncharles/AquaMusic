@@ -492,15 +492,20 @@
   z-index: 3;
 }
 
-.heart-tap-overlay i {
+.heart-tap-overlay i,
+.heart-tap-overlay svg {
+  width: 5rem;
+  height: 5rem;
   font-size: 5rem;
-  color: var(--danger);
-  filter: drop-shadow(0 0 15px rgba(247,106,106,0.6));
+  color: var(--accent);
+  fill: var(--accent);
+  stroke: var(--accent);
+  filter: drop-shadow(0 0 24px var(--accent-glow));
 }
 
 .heart-tap-overlay.animate {
   opacity: 1;
-  transform: scale(1.2);
+  transform: scale(1.25);
 }
 
 /* Title & Artist Info */
@@ -766,3 +771,46 @@
   pointer-events: none;
   line-height: 1;
 }
+
+/* Smooth Crossfade Art & Meta Dissolve */
+@keyframes crossfade-art-dissolve {
+  0% {
+    opacity: 0.35;
+    transform: scale(0.96);
+    filter: blur(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+    filter: blur(0px);
+  }
+}
+
+.crossfade-art-anim {
+  animation: crossfade-art-dissolve 0.75s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes crossfade-meta-slide {
+  0% {
+    opacity: 0.4;
+    transform: translateY(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.crossfade-meta-anim {
+  animation: crossfade-meta-slide 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (max-width: 1080px) {
+  #btn-toggle-panel,
+  #btn-fullscreen-toggle,
+  #btn-lyrics-fullscreen {
+    display: none !important;
+  }
+}
+
+

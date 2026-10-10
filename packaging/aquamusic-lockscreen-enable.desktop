@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=AquaMusic Lock Screen Setup
+Comment=Ensures AquaMusic Lock Screen extension is activated
+Exec=/usr/bin/aquamusic-setup-lockscreen
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+OnlyShowIn=GNOME;
+

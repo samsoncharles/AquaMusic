@@ -91,8 +91,8 @@
   --border-radius:    12px;
   --border-radius-lg: 16px;
   --border-radius-sm: 6px;
-  --font-display:     'Space Grotesk', 'Inter', system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  --font-ui:          'Inter', system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-display:     'Space Grotesk', 'Inter', system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "NanumGothic", "Noto Sans CJK KR", "Noto Sans CJK SC", "Noto Sans CJK JP", Helvetica, Arial, sans-serif;
+  --font-ui:          'Inter', system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "NanumGothic", "Noto Sans CJK KR", "Noto Sans CJK SC", "Noto Sans CJK JP", Helvetica, Arial, sans-serif;
 }
 
 /* Midnight Blue Theme */
@@ -183,34 +183,34 @@
   --border-strong:  rgba(0, 0, 0, 0.12);
 }
 
-/* Dynamic (Living Multi-Color Aurora & Frosted Glass System) */
+/* Dynamic Theme: Pure Living Glasswater System */
 [data-theme="dynamic"],
 [data-theme="dynamic2"] {
-  --bg-base:        #080c14;
-  --bg-surface:     rgba(16, 22, 34, 0.75);
-  --bg-surface-2:   rgba(24, 32, 48, 0.65);
-  --bg-surface-3:   rgba(32, 42, 62, 0.72);
-  --bg-overlay:     rgba(8, 12, 20, 0.88);
-  --bg-player:      rgba(16, 22, 34, 0.82);
+  --bg-base:        #060911;
+  --bg-surface:     rgba(10, 16, 28, 0.72);
+  --bg-surface-2:   rgba(16, 24, 40, 0.62);
+  --bg-surface-3:   rgba(24, 34, 56, 0.70);
+  --bg-overlay:     rgba(6, 9, 17, 0.90);
+  --bg-player:      rgba(10, 16, 28, 0.82);
   
   --accent:         #38bdf8;
   --accent-2:       #818cf8;
-  --accent-3:       #ec4899;
-  --accent-dim:     rgba(56, 189, 248, 0.18);
-  --accent-glow:    rgba(56, 189, 248, 0.42);
+  --accent-3:       #3b82f6;
+  --accent-dim:     rgba(56, 189, 248, 0.16);
+  --accent-glow:    rgba(56, 189, 248, 0.38);
   --accent-text:    #bae6fd;
   
   --d2-accent-rgb:  56, 189, 248;
   --d2-accent2-rgb: 129, 140, 248;
-  --d2-accent3-rgb: 236, 72, 153;
-  --d2-surface-rgb: 16, 22, 34;
+  --d2-accent3-rgb: 59, 130, 246;
+  --d2-surface-rgb: 10, 16, 28;
   
   --text-primary:   #ffffff;
-  --text-secondary: #94a3b8;
-  --text-muted:     #64748b;
+  --text-secondary: rgba(235, 243, 255, 0.72);
+  --text-muted:     rgba(180, 202, 230, 0.50);
   
   --border:         rgba(255, 255, 255, 0.08);
-  --border-strong:  rgba(255, 255, 255, 0.18);
+  --border-strong:  rgba(255, 255, 255, 0.16);
 }
 
 /* Dynamic Aurora Background Canvas */
@@ -381,20 +381,31 @@ body.is-playing .aurora-blob-2 {
   box-shadow: inset 0 0 20px rgba(var(--d2-accent-rgb, 56, 189, 248), 0.08);
 }
 
-/* Style variants: Neon and Subtle */
-[data-theme="dynamic"][data-d2-style="neon"] .aurora-blob,
-[data-theme="dynamic2"][data-d2-style="neon"] .aurora-blob {
-  opacity: 1;
-  filter: blur(55px);
+/* Pure Glasswater Liquid Caustics & Specular Edge Refraction */
+[data-theme="dynamic"] .aurora-blob,
+[data-theme="dynamic2"] .aurora-blob {
+  opacity: 0.55;
+  filter: blur(88px);
 }
-[data-theme="dynamic"][data-d2-style="neon"] #player,
-[data-theme="dynamic2"][data-d2-style="neon"] #player {
-  box-shadow: 0 -16px 50px -5px var(--accent-glow), 0 0 1px 1px var(--accent) !important;
+
+[data-theme="dynamic"] .modal-content,
+[data-theme="dynamic2"] .modal-content,
+[data-theme="dynamic"] .modal-container,
+[data-theme="dynamic2"] .modal-container {
+  background: rgba(10, 16, 28, 0.88) !important;
+  backdrop-filter: blur(32px) saturate(180%) !important;
+  -webkit-backdrop-filter: blur(32px) saturate(180%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  box-shadow: 0 24px 64px -12px rgba(0, 0, 0, 0.75), 0 0 40px rgba(var(--d2-accent-rgb, 56, 189, 248), 0.14) !important;
 }
-[data-theme="dynamic"][data-d2-style="subtle"] .aurora-blob,
-[data-theme="dynamic2"][data-d2-style="subtle"] .aurora-blob {
-  opacity: 0.38;
-  filter: blur(105px);
+
+[data-theme="dynamic"] .card,
+[data-theme="dynamic2"] .card,
+[data-theme="dynamic"] .settings-section,
+[data-theme="dynamic2"] .settings-section {
+  background: rgba(10, 16, 28, 0.55) !important;
+  backdrop-filter: blur(20px) !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
 }
 
 /* System-wide smooth color transitions for dynamic themes */
@@ -412,5 +423,161 @@ body,
 .control-btn {
   transition: background 0.4s ease, background-color 0.4s ease, border-color 0.4s ease, color 0.2s ease, box-shadow 0.4s ease;
 }
+
+/* Dynamic Light Glasswater Theme */
+[data-theme="dynamic-light"] {
+  --bg-base:        #f0f4f9;
+  --bg-surface:     rgba(255, 255, 255, 0.78);
+  --bg-surface-2:   rgba(241, 245, 249, 0.85);
+  --bg-surface-3:   rgba(226, 232, 240, 0.90);
+  --bg-overlay:     rgba(240, 244, 249, 0.88);
+  --bg-player:      rgba(255, 255, 255, 0.90);
+  --border:         rgba(15, 23, 42, 0.08);
+  --border-strong:  rgba(15, 23, 42, 0.16);
+  --text-primary:   #0f172a;
+  --text-secondary: #334155;
+  --text-muted:     #64748b;
+  --d2-surface-rgb: 255, 255, 255;
+}
+
+[data-theme="dynamic-light"] #topbar {
+  background: rgba(255, 255, 255, 0.82) !important;
+  backdrop-filter: blur(28px) saturate(180%) !important;
+  -webkit-backdrop-filter: blur(28px) saturate(180%) !important;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.08) !important;
+}
+
+[data-theme="dynamic-light"] #sidebar {
+  background: rgba(255, 255, 255, 0.85) !important;
+  backdrop-filter: blur(32px) saturate(180%) !important;
+  -webkit-backdrop-filter: blur(32px) saturate(180%) !important;
+  border-right: 1px solid rgba(15, 23, 42, 0.08) !important;
+}
+
+[data-theme="dynamic-light"] #player {
+  background: rgba(255, 255, 255, 0.90) !important;
+  backdrop-filter: blur(36px) saturate(180%) !important;
+  -webkit-backdrop-filter: blur(36px) saturate(180%) !important;
+  border-top: 1px solid rgba(15, 23, 42, 0.12) !important;
+  box-shadow: 0 -10px 36px -8px rgba(var(--d2-accent-rgb, 56, 189, 248), 0.16) !important;
+}
+
+[data-theme="dynamic-light"] .playlist-sticky-header {
+  background: rgba(255, 255, 255, 0.85) !important;
+  backdrop-filter: blur(24px) saturate(160%) !important;
+  border-color: rgba(15, 23, 42, 0.10) !important;
+  box-shadow: 0 8px 32px rgba(var(--d2-accent-rgb, 56, 189, 248), 0.08) !important;
+}
+
+[data-theme="dynamic-light"] .song-table-container {
+  background: rgba(255, 255, 255, 0.70) !important;
+  backdrop-filter: blur(20px) !important;
+  border-color: rgba(15, 23, 42, 0.08) !important;
+}
+
+[data-theme="dynamic-light"] .song-row:hover {
+  background: rgba(var(--d2-accent-rgb, 56, 189, 248), 0.08) !important;
+}
+
+[data-theme="dynamic-light"] .song-row.active-playing {
+  background: rgba(var(--d2-accent-rgb, 56, 189, 248), 0.14) !important;
+  border-left: 3px solid var(--accent) !important;
+}
+
+[data-theme="dynamic-light"] .modal-content,
+[data-theme="dynamic-light"] .modal-card,
+[data-theme="dynamic-light"] .modal-container {
+  background: rgba(255, 255, 255, 0.95) !important;
+  backdrop-filter: blur(32px) saturate(180%) !important;
+  -webkit-backdrop-filter: blur(32px) saturate(180%) !important;
+  border: 1px solid rgba(15, 23, 42, 0.12) !important;
+  box-shadow: 0 24px 64px -12px rgba(15, 23, 42, 0.25), 0 0 40px rgba(var(--d2-accent-rgb, 56, 189, 248), 0.12) !important;
+  color: #0f172a !important;
+}
+
+[data-theme="dynamic-light"] .card,
+[data-theme="dynamic-light"] .settings-section {
+  background: rgba(255, 255, 255, 0.75) !important;
+  backdrop-filter: blur(20px) !important;
+  border: 1px solid rgba(15, 23, 42, 0.08) !important;
+}
+
+[data-theme="dynamic-light"] .aurora-blob {
+  opacity: 0.22;
+  filter: blur(96px);
+}
+
+/* Candidate cards for Manual Lyrics Provider Selector */
+.lyrics-candidate-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.lyrics-candidate-card:hover {
+  background: var(--bg-surface-3);
+  border-color: var(--accent);
+  box-shadow: 0 4px 16px var(--accent-dim);
+  transform: translateY(-1px);
+}
+
+.lyrics-candidate-card.active-selected {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+}
+
+.lyrics-cand-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.lyrics-cand-title {
+  font-weight: 600;
+  font-size: 0.9rem;
+  color: var(--text-primary);
+}
+
+.lyrics-cand-artist {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.lyrics-cand-badge {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--accent-dim);
+  color: var(--accent);
+  border: 1px solid var(--accent-glow);
+}
+
+.lyrics-cand-badge.plain {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-secondary);
+  border: 1px solid var(--border);
+}
+
+.lyrics-cand-preview {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  font-style: italic;
+  line-height: 1.4;
+  white-space: pre-line;
+  max-height: 52px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-left: 8px;
+  border-left: 2px solid var(--accent-glow);
+}
+
 
 

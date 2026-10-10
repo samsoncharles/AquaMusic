@@ -3,6 +3,11 @@ library.json
 server.log
 __pycache__/
 *.py[cod]
+*.db
+*.sqlite
+file.json
+sporty_codes/
+tmp/
 
 # Local configuration and credentials
 .env
@@ -24,13 +29,24 @@ packaging/build/
 packaging/dist/
 packaging/AquaMusic.exe
 packaging/aquamusic.res
-release/
+
+# Generic archives and packages (except release/)
 *.deb
 *.exe
 *.zip
 *.tar.*
+*.idsig
+
+# Whitelist release directory and its distributed packages
+!release/
+!release/*
 
 # Local scratch and external reference folders
 uyube/
+yt-dlp_*.deb
 
-
+# Android build and SDK artifacts
+android-sdk/
+android/bin/
+android/gen/
+*.keystore

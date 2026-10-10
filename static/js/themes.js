@@ -1,113 +1,98 @@
-// AquaMusic Theme Manager - Modern Dynamic Living Aurora System
+// AquaMusic Theme Manager - Dual Dynamic Glasswater System (Dark-Dynamic & Light-Dynamic)
 class ThemeManager {
   constructor() {
-    this.theme = 'dark-violet';
-    this.dynamicThemeEnabled = false;
-    this.previousStaticTheme = 'dark-violet';
-    this.d2Style = localStorage.getItem('wavevault_d2_style') || 'aurora';
+    this.theme = 'dynamic'; // 'dynamic' (Dark-Dynamic) or 'dynamic-light' (Light-Dynamic)
+    this.dynamicThemeEnabled = true;
+    this.d2Style = 'aurora';
     this.currentPalette = null;
+    this.faviconAnimator = null;
   }
 
   init() {
-    // Load from localStorage or system preference
-    let savedTheme = localStorage.getItem('wavevault_theme');
-    if (savedTheme === 'dynamic2') savedTheme = 'dynamic';
+    let savedAccent = localStorage.getItem('wavevault_dynamic_accent');
+    if (savedAccent && (savedAccent.indexOf('83, 191') !== -1 || savedAccent.toLowerCase() === '#53bf2f')) {
+      localStorage.removeItem('wavevault_dynamic_accent');
+      localStorage.removeItem('wavevault_dynamic_glow');
+      localStorage.removeItem('wavevault_dynamic_bg');
+      localStorage.removeItem('wavevault_dynamic_surface');
+    }
 
-    if (savedTheme) {
-      this.setTheme(savedTheme);
+    let savedTheme = localStorage.getItem('wavevault_theme');
+    if (savedTheme === 'dynamic-light') {
+      this.setTheme('dynamic-light');
     } else {
-      if (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) {
-        this.setTheme('nord');
-      } else {
-        this.setTheme('dark-violet');
-      }
+      this.setTheme('dynamic');
     }
     this.bindThemeToggle();
-    this.bindSettingsToggle();
+
+    // Start continuous boot-spiral animated favicon
+    this.updateFavicon(this.theme);
+  }
+
+  getThemeColors(themeName) {
+    const c1 = this.currentPalette?.color1 || { r: 56, g: 189, b: 248 };
+    const c2 = this.currentPalette?.color2 || { r: 129, g: 140, b: 248 };
+    if (themeName === 'dynamic-light') {
+      const [h] = this.rgbToHsl(c1.r, c1.g, c1.b);
+      const hDeg = Math.round(h * 360);
+      return {
+        bg: `hsl(${hDeg}, 32%, 93%)`,
+        surface: `hsl(${hDeg}, 36%, 98%)`,
+        accent: `rgb(${c1.r}, ${c1.g}, ${c1.b})`,
+        accentGlow: `rgba(${c1.r}, ${c1.g}, ${c1.b}, 0.28)`,
+        accentDim: `rgba(${c1.r}, ${c1.g}, ${c1.b}, 0.14)`,
+        bar: '#0f172a'
+      };
+    } else {
+      return {
+        bg: '#060911',
+        surface: `rgba(${Math.round(c1.r * 0.25)}, ${Math.round(c1.g * 0.25)}, ${Math.round(c1.b * 0.25)}, 0.9)`,
+        accent: `rgb(${c1.r}, ${c1.g}, ${c1.b})`,
+        accentGlow: `rgba(${c2.r}, ${c2.g}, ${c2.b}, 0.55)`,
+        accentDim: `rgba(${c1.r}, ${c1.g}, ${c1.b}, 0.22)`,
+        bar: '#ffffff'
+      };
+    }
   }
 
   updateFavicon(themeName) {
-    let bgColor = "#0f0a1c";
-    let waveColor = "#7b42f6";
-    if (themeName === 'nord') {
-      bgColor = "#2e3440"; waveColor = "#88c0d0";
-    } else if (themeName === 'light-pure') {
-      bgColor = "#ffffff"; waveColor = "#7c6af7";
-    } else if (themeName === 'midnight-blue') {
-      bgColor = "#080b10"; waveColor = "#00d2ff";
-    } else if (themeName === 'carbon') {
-      bgColor = "#000000"; waveColor = "#ffffff";
-    } else if (themeName === 'dynamic' || themeName === 'dynamic2') {
-      bgColor = "#080c14"; waveColor = this.currentPalette?.color1 ? `rgb(${this.currentPalette.color1.r},${this.currentPalette.color1.g},${this.currentPalette.color1.b})` : "#38bdf8";
+    if (!this.faviconAnimator) {
+      this.faviconAnimator = new FaviconAnimator(this);
+      this.faviconAnimator.start();
     }
-
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="64" height="64"><rect width="24" height="24" fill="${bgColor}" rx="4"/><path d="M2 6c.6.5 1.2 1 2.5 1C7 7 7 5 9.5 5c2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1" stroke="${waveColor}" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M2 12c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1" stroke="${waveColor}" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M2 18c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1" stroke="${waveColor}" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-    
-    const encoded = "data:image/svg+xml;base64," + btoa(svg);
-    let link = document.querySelector("link[rel~='icon']");
-    if (!link) {
-      link = document.createElement('link');
-      link.rel = 'icon';
-      document.head.appendChild(link);
-    }
-    link.href = encoded;
+    // Immediately render current frame to apply color changes instantly
+    this.faviconAnimator.renderFrame();
   }
 
   bindThemeToggle() {
     const btn = document.getElementById('btn-theme-toggle');
     if (!btn) return;
 
-    const themes = ['dark-violet', 'midnight-blue', 'carbon', 'nord', 'light-pure', 'dynamic'];
-
     this._updateThemeIcon(btn, this.theme);
 
     btn.addEventListener('click', () => {
-      let idx = themes.indexOf(this.theme);
-      if (idx === -1) idx = 0;
-      idx = (idx + 1) % themes.length;
-      this.setTheme(themes[idx]);
-      this._updateThemeIcon(btn, themes[idx]);
+      const nextTheme = (this.theme === 'dynamic-light') ? 'dynamic' : 'dynamic-light';
+      this.setTheme(nextTheme);
+      this._updateThemeIcon(btn, nextTheme);
     });
   }
 
   bindSettingsToggle() {
-    const toggle = document.getElementById('setting-dynamic-toggle') || document.getElementById('setting-dynamic2-toggle');
-    if (toggle) {
-      toggle.checked = (this.theme === 'dynamic');
-      toggle.addEventListener('change', () => {
-        if (toggle.checked) {
-          this.setTheme('dynamic');
-        } else {
-          this.setTheme(this.previousStaticTheme || 'dark-violet');
-        }
-      });
-    }
-
-    const styleSelect = document.getElementById('setting-dynamic-style') || document.getElementById('setting-dynamic2-style');
-    if (styleSelect) {
-      styleSelect.value = this.d2Style;
-      styleSelect.addEventListener('change', () => {
-        this.d2Style = styleSelect.value;
-        localStorage.setItem('wavevault_d2_style', this.d2Style);
-        document.documentElement.setAttribute('data-d2-style', this.d2Style);
-        if (this.dynamicThemeEnabled && window.player?.currentTrack) {
-          this.applyDynamicColor(window.player.currentTrack);
-        }
-      });
-    }
+    // No-op: Settings theme controls removed per UX simplification
   }
 
   _updateThemeIcon(btn, themeName) {
     if (!btn) return;
-    let iconName = 'moon';
-    if (themeName === 'light-pure') iconName = 'sun';
-    else if (themeName === 'dynamic' || themeName === 'dynamic2') iconName = 'palette';
-    else if (themeName === 'nord') iconName = 'cloud-snow';
-    else if (themeName === 'carbon') iconName = 'zap';
-    else if (themeName === 'dark-violet') iconName = 'disc';
-
-    btn.innerHTML = `<i data-lucide="${iconName}"></i>`;
-    if (window.lucide) window.lucide.createIcons({ container: btn });
+    const isLight = (themeName === 'dynamic-light');
+    btn.innerHTML = isLight ? `<i data-lucide="sun"></i>` : `<i data-lucide="moon"></i>`;
+    btn.title = isLight ? 'Switch to Dark-Dynamic Theme' : 'Switch to Light-Dynamic Theme';
+    if (window.lucide) {
+      try {
+        window.lucide.createIcons({ root: btn });
+      } catch (_) {
+        window.lucide.createIcons();
+      }
+    }
   }
 
   cleanDynamicStyles() {
@@ -120,57 +105,34 @@ class ThemeManager {
       '--text-primary', '--text-secondary', '--text-muted'
     ];
     props.forEach(p => document.documentElement.style.removeProperty(p));
-    document.documentElement.removeAttribute('data-d2-style');
-
-    const panel = document.getElementById('dynamic-options-panel') || document.getElementById('dynamic2-options-panel');
-    if (panel) panel.style.display = 'none';
   }
 
   /**
-   * Applies selected theme.
-   * @param {string} themeName - Theme option name.
+   * Applies selected theme (Dark-Dynamic vs Light-Dynamic).
+   * @param {string} themeName
    */
   setTheme(themeName) {
     this.cleanDynamicStyles();
+    this.dynamicThemeEnabled = true;
 
-    if (themeName === 'dynamic' || themeName === 'dynamic2') {
-      this.dynamicThemeEnabled = true;
+    if (themeName === 'dynamic-light') {
+      this.theme = 'dynamic-light';
+      document.documentElement.setAttribute('data-theme', 'dynamic-light');
+    } else {
       this.theme = 'dynamic';
       document.documentElement.setAttribute('data-theme', 'dynamic');
-      document.documentElement.setAttribute('data-d2-style', this.d2Style || 'aurora');
-      
-      const panel = document.getElementById('dynamic-options-panel') || document.getElementById('dynamic2-options-panel');
-      if (panel) panel.style.display = 'flex';
-
-      if (window.player && window.player.currentTrack) {
-        this.applyDynamicColor(window.player.currentTrack);
-      }
-    } else {
-      this.dynamicThemeEnabled = false;
-      this.theme = themeName;
-      this.previousStaticTheme = themeName;
-      document.documentElement.setAttribute('data-theme', themeName);
-    }
-
-    // Sync toggle switch in settings
-    const toggle = document.getElementById('setting-dynamic-toggle') || document.getElementById('setting-dynamic2-toggle');
-    if (toggle) {
-      toggle.checked = (this.theme === 'dynamic');
-    }
-
-    // Sync theme picker cards in settings modal
-    const themePicker = document.getElementById('setting-theme-picker');
-    if (themePicker) {
-      const cards = themePicker.querySelectorAll('.theme-card');
-      cards.forEach(card => {
-        card.classList.toggle('active', card.dataset.themeVal === this.theme || (card.dataset.themeVal === 'dynamic' && this.theme === 'dynamic2'));
-      });
     }
 
     // Sync topbar button icon
     const btn = document.getElementById('btn-theme-toggle');
     if (btn) {
       this._updateThemeIcon(btn, this.theme);
+    }
+
+    if (window.player && window.player.currentTrack) {
+      this.applyDynamicColor(window.player.currentTrack);
+    } else {
+      this.applyDynamicColor({ id: 'default' });
     }
 
     this.updateFavicon(this.theme);
@@ -343,32 +305,42 @@ class ThemeManager {
     if (!this.dynamicThemeEnabled || !track) return;
 
     let palette = null;
-    let artUrl = track.thumbnail;
-    if ((!navigator.onLine && artUrl && artUrl.startsWith('http')) || !artUrl) {
-      artUrl = `/api/art/${track.id}`;
-    }
 
-    // 1. Multi-color sampling directly from thumbnail/art
-    try {
-      palette = await this.extractPaletteFromImage(artUrl);
-    } catch (_) {}
+    // Use default AquaMusic glasswater palette if track is generic placeholder
+    if (!track.id || track.id === 'default') {
+      palette = {
+        color1: { r: 56, g: 189, b: 248 },
+        color2: { r: 129, g: 140, b: 248 },
+        color3: { r: 59, g: 130, b: 246 }
+      };
+    } else {
+      let artUrl = track.thumbnail;
+      if ((!navigator.onLine && artUrl && artUrl.startsWith('http')) || !artUrl) {
+        artUrl = `/api/art/${track.id}`;
+      }
 
-    // 2. Fallback to backend dominant color if client extraction fails
-    if (!palette || !palette.color1) {
+      // 1. Multi-color sampling directly from thumbnail/art
       try {
-        const data = await window.api.getDominantColor(track.id);
-        if (data && typeof data.r === 'number') {
-          const c1 = { r: data.r, g: data.g, b: data.b };
-          const [h, s, l] = this.rgbToHsl(c1.r, c1.g, c1.b);
-          const [r2, g2, b2] = this.hslToRgb((h + 0.15) % 1, Math.min(1, s + 0.15), Math.max(0.5, l));
-          const [r3, g3, b3] = this.hslToRgb((h + 0.45) % 1, Math.min(1, s + 0.2), Math.min(0.85, l + 0.15));
-          palette = {
-            color1: c1,
-            color2: { r: r2, g: g2, b: b2 },
-            color3: { r: r3, g: g3, b: b3 }
-          };
-        }
+        palette = await this.extractPaletteFromImage(artUrl);
       } catch (_) {}
+
+      // 2. Fallback to backend dominant color if client extraction fails
+      if (!palette || !palette.color1) {
+        try {
+          const data = await window.api.getDominantColor(track.id);
+          if (data && typeof data.r === 'number') {
+            const c1 = { r: data.r, g: data.g, b: data.b };
+            const [h, s, l] = this.rgbToHsl(c1.r, c1.g, c1.b);
+            const [r2, g2, b2] = this.hslToRgb((h + 0.15) % 1, Math.min(1, s + 0.15), Math.max(0.5, l));
+            const [r3, g3, b3] = this.hslToRgb((h + 0.45) % 1, Math.min(1, s + 0.2), Math.min(0.85, l + 0.15));
+            palette = {
+              color1: c1,
+              color2: { r: r2, g: g2, b: b2 },
+              color3: { r: r3, g: g3, b: b3 }
+            };
+          }
+        } catch (_) {}
+      }
     }
 
     if (!palette || !palette.color1) {
@@ -380,77 +352,119 @@ class ThemeManager {
     }
 
     this.currentPalette = palette;
-    const { color1: c1, color2: c2, color3: c3 } = palette;
+    const { color1: c1 } = palette;
 
-    const [h1, s1, l1] = this.rgbToHsl(c1.r, c1.g, c1.b);
+    const [h1_raw, s1_raw, l1_raw] = this.rgbToHsl(c1.r, c1.g, c1.b);
+    
+    // Clamp saturation (55% to 82%) and lightness (45% to 62%) so accent is always vibrant, contrast-safe, and non-muddy
+    const s1 = Math.max(0.55, Math.min(0.82, s1_raw));
+    const l1 = Math.max(0.45, Math.min(0.62, l1_raw));
+    const h1 = h1_raw;
+    const [c1_r, c1_g, c1_b] = this.hslToRgb(h1, s1, l1);
+
+    // Harmonious Analogous Water Caustic Accent (+22 deg) for fluid aquatic refraction
+    const h2 = (h1 + 0.06) % 1.0;
+    const [c2_r, c2_g, c2_b] = this.hslToRgb(h2, Math.max(0.50, s1 * 0.9), Math.min(0.70, l1 + 0.08));
+
+    // Harmonious Deep Caustic Accent (-18 deg) for subtle depth without color clash
+    const h3 = (h1 - 0.05 + 1.0) % 1.0;
+    const [c3_r, c3_g, c3_b] = this.hslToRgb(h3, Math.max(0.45, s1 * 0.8), Math.max(0.40, l1 - 0.05));
+
     const H1_deg = Math.round(h1 * 360);
-    const S1_pct = Math.round(Math.max(0.45, s1) * 100);
-
-    // Compute deep atmospheric background base
-    const baseLight = this.d2Style === 'neon' ? 4 : (this.d2Style === 'subtle' ? 3 : 4);
-    const bgBase = `hsl(${H1_deg}, ${Math.min(24, Math.round(S1_pct * 0.30))}%, ${baseLight}%)`;
-
-    // Frosted glass surface tint
-    const [sr, sg, sb] = this.hslToRgb(h1, Math.min(0.35, s1 * 0.4), 0.11);
-    const [s2r, s2g, s2b] = this.hslToRgb(h1, Math.min(0.35, s1 * 0.4), 0.16);
-    const [s3r, s3g, s3b] = this.hslToRgb(h1, Math.min(0.35, s1 * 0.4), 0.21);
 
     const rootStyle = document.documentElement.style;
 
-    // Set RGB triplets for transparent borders & glass shadows
-    rootStyle.setProperty('--d2-accent-rgb', `${c1.r}, ${c1.g}, ${c1.b}`);
-    rootStyle.setProperty('--d2-accent2-rgb', `${c2.r}, ${c2.g}, ${c2.b}`);
-    rootStyle.setProperty('--d2-accent3-rgb', `${c3.r}, ${c3.g}, ${c3.b}`);
-    rootStyle.setProperty('--d2-surface-rgb', `${sr}, ${sg}, ${sb}`);
-
-    // Color swatches & gradients
-    rootStyle.setProperty('--accent', `rgb(${c1.r}, ${c1.g}, ${c1.b})`);
-    rootStyle.setProperty('--accent-2', `rgb(${c2.r}, ${c2.g}, ${c2.b})`);
-    rootStyle.setProperty('--accent-3', `rgb(${c3.r}, ${c3.g}, ${c3.b})`);
-    rootStyle.setProperty('--accent-grad', `linear-gradient(135deg, rgb(${c1.r}, ${c1.g}, ${c1.b}) 0%, rgb(${c2.r}, ${c2.g}, ${c2.b}) 100%)`);
-
-    rootStyle.setProperty('--accent-dim', `rgba(${c1.r}, ${c1.g}, ${c1.b}, 0.18)`);
-    rootStyle.setProperty('--accent-glow', `rgba(${c1.r}, ${c1.g}, ${c1.b}, 0.45)`);
-    rootStyle.setProperty('--accent-text', `hsl(${H1_deg}, 65%, 88%)`);
-
-    // System surfaces
-    rootStyle.setProperty('--bg-base', bgBase);
-    rootStyle.setProperty('--bg-surface', `rgba(${sr}, ${sg}, ${sb}, 0.78)`);
-    rootStyle.setProperty('--bg-surface-2', `rgba(${s2r}, ${s2g}, ${s2b}, 0.68)`);
-    rootStyle.setProperty('--bg-surface-3', `rgba(${s3r}, ${s3g}, ${s3b}, 0.75)`);
-    rootStyle.setProperty('--bg-overlay', `rgba(${Math.round(sr*0.6)}, ${Math.round(sg*0.6)}, ${Math.round(sb*0.6)}, 0.88)`);
-    rootStyle.setProperty('--bg-player', `rgba(${sr}, ${sg}, ${sb}, 0.82)`);
-
-    rootStyle.setProperty('--border', `rgba(${c1.r}, ${c1.g}, ${c1.b}, 0.14)`);
-    rootStyle.setProperty('--border-strong', `rgba(${c2.r}, ${c2.g}, ${c2.b}, 0.26)`);
-
-    rootStyle.setProperty('--text-primary', '#ffffff');
-    rootStyle.setProperty('--text-secondary', `hsl(${H1_deg}, 20%, 75%)`);
-    rootStyle.setProperty('--text-muted', `hsl(${H1_deg}, 15%, 52%)`);
-
-    // Update live aurora backdrop orbs directly with colors
     const blob1 = document.getElementById('aurora-blob-1');
     const blob2 = document.getElementById('aurora-blob-2');
     const blob3 = document.getElementById('aurora-blob-3');
-    if (blob1) blob1.style.background = `radial-gradient(circle, rgba(${c1.r}, ${c1.g}, ${c1.b}, 0.45) 0%, transparent 68%)`;
-    if (blob2) blob2.style.background = `radial-gradient(circle, rgba(${c2.r}, ${c2.g}, ${c2.b}, 0.38) 0%, transparent 68%)`;
-    if (blob3) blob3.style.background = `radial-gradient(circle, rgba(${c3.r}, ${c3.g}, ${c3.b}, 0.30) 0%, transparent 68%)`;
 
-    // Update palette preview swatches in settings modal
-    const sw1 = document.getElementById('d2-swatch-1');
-    const sw2 = document.getElementById('d2-swatch-2');
-    const sw3 = document.getElementById('d2-swatch-3');
-    if (sw1) {
-      sw1.style.background = `rgb(${c1.r}, ${c1.g}, ${c1.b})`;
-      sw1.style.boxShadow = `0 0 10px rgba(${c1.r}, ${c1.g}, ${c1.b}, 0.6)`;
-    }
-    if (sw2) {
-      sw2.style.background = `rgb(${c2.r}, ${c2.g}, ${c2.b})`;
-      sw2.style.boxShadow = `0 0 8px rgba(${c2.r}, ${c2.g}, ${c2.b}, 0.4)`;
-    }
-    if (sw3) {
-      sw3.style.background = `rgb(${c3.r}, ${c3.g}, ${c3.b})`;
-      sw3.style.boxShadow = `0 0 8px rgba(${c3.r}, ${c3.g}, ${c3.b}, 0.4)`;
+    const isLight = (this.theme === 'dynamic-light');
+
+    if (isLight) {
+      // Light-Dynamic: Tinted with the artwork's luminous tone rather than stark generic white
+      const lightBgBase = `hsl(${H1_deg}, 32%, 93%)`;
+      const lightSurface = `hsla(${H1_deg}, 38%, 97%, 0.85)`;
+      const lightSurface2 = `hsla(${H1_deg}, 34%, 91%, 0.88)`;
+      const lightSurface3 = `hsla(${H1_deg}, 32%, 85%, 0.90)`;
+      const lightOverlay = `hsla(${H1_deg}, 30%, 94%, 0.92)`;
+      const lightPlayer = `hsla(${H1_deg}, 38%, 96%, 0.94)`;
+      const lightBorder = `hsla(${H1_deg}, 35%, 28%, 0.12)`;
+      const lightBorderStrong = `hsla(${H1_deg}, 35%, 28%, 0.22)`;
+
+      rootStyle.setProperty('--d2-accent-rgb', `${c1_r}, ${c1_g}, ${c1_b}`);
+      rootStyle.setProperty('--d2-accent2-rgb', `${c2_r}, ${c2_g}, ${c2_b}`);
+      rootStyle.setProperty('--d2-accent3-rgb', `${c3_r}, ${c3_g}, ${c3_b}`);
+      rootStyle.setProperty('--d2-surface-rgb', `245, 248, 252`);
+
+      rootStyle.setProperty('--accent', `rgb(${c1_r}, ${c1_g}, ${c1_b})`);
+      rootStyle.setProperty('--accent-2', `rgb(${c2_r}, ${c2_g}, ${c2_b})`);
+      rootStyle.setProperty('--accent-3', `rgb(${c3_r}, ${c3_g}, ${c3_b})`);
+      rootStyle.setProperty('--accent-grad', `linear-gradient(135deg, rgb(${c1_r}, ${c1_g}, ${c1_b}) 0%, rgb(${c2_r}, ${c2_g}, ${c2_b}) 100%)`);
+
+      rootStyle.setProperty('--accent-dim', `rgba(${c1_r}, ${c1_g}, ${c1_b}, 0.15)`);
+      rootStyle.setProperty('--accent-glow', `rgba(${c1_r}, ${c1_g}, ${c1_b}, 0.28)`);
+      rootStyle.setProperty('--accent-text', `hsl(${H1_deg}, 85%, 32%)`);
+
+      rootStyle.setProperty('--bg-base', lightBgBase);
+      rootStyle.setProperty('--bg-surface', lightSurface);
+      rootStyle.setProperty('--bg-surface-2', lightSurface2);
+      rootStyle.setProperty('--bg-surface-3', lightSurface3);
+      rootStyle.setProperty('--bg-overlay', lightOverlay);
+      rootStyle.setProperty('--bg-player', lightPlayer);
+
+      rootStyle.setProperty('--border', lightBorder);
+      rootStyle.setProperty('--border-strong', lightBorderStrong);
+
+      rootStyle.setProperty('--text-primary', '#0f172a');
+      rootStyle.setProperty('--text-secondary', `hsl(${H1_deg}, 22%, 28%)`);
+      rootStyle.setProperty('--text-muted', `hsl(${H1_deg}, 16%, 45%)`);
+
+      if (blob1) blob1.style.background = `radial-gradient(circle, rgba(${c1_r}, ${c1_g}, ${c1_b}, 0.24) 0%, transparent 68%)`;
+      if (blob2) blob2.style.background = `radial-gradient(circle, rgba(${c2_r}, ${c2_g}, ${c2_b}, 0.18) 0%, transparent 68%)`;
+      if (blob3) blob3.style.background = `radial-gradient(circle, rgba(${c3_r}, ${c3_g}, ${c3_b}, 0.14) 0%, transparent 68%)`;
+
+      localStorage.setItem('wavevault_dynamic_accent', `rgb(${c1_r}, ${c1_g}, ${c1_b})`);
+      localStorage.setItem('wavevault_dynamic_glow', `rgba(${c1_r}, ${c1_g}, ${c1_b}, 0.28)`);
+      localStorage.setItem('wavevault_dynamic_bg', lightBgBase);
+      localStorage.setItem('wavevault_dynamic_surface', lightSurface);
+    } else {
+      // Dark-Dynamic Glasswater
+      rootStyle.setProperty('--d2-accent-rgb', `${c1_r}, ${c1_g}, ${c1_b}`);
+      rootStyle.setProperty('--d2-accent2-rgb', `${c2_r}, ${c2_g}, ${c2_b}`);
+      rootStyle.setProperty('--d2-accent3-rgb', `${c3_r}, ${c3_g}, ${c3_b}`);
+      rootStyle.setProperty('--d2-surface-rgb', `10, 16, 28`);
+
+      rootStyle.setProperty('--accent', `rgb(${c1_r}, ${c1_g}, ${c1_b})`);
+      rootStyle.setProperty('--accent-2', `rgb(${c2_r}, ${c2_g}, ${c2_b})`);
+      rootStyle.setProperty('--accent-3', `rgb(${c3_r}, ${c3_g}, ${c3_b})`);
+      rootStyle.setProperty('--accent-grad', `linear-gradient(135deg, rgb(${c1_r}, ${c1_g}, ${c1_b}) 0%, rgb(${c2_r}, ${c2_g}, ${c2_b}) 100%)`);
+
+      rootStyle.setProperty('--accent-dim', `rgba(${c1_r}, ${c1_g}, ${c1_b}, 0.16)`);
+      rootStyle.setProperty('--accent-glow', `rgba(${c1_r}, ${c1_g}, ${c1_b}, 0.38)`);
+      rootStyle.setProperty('--accent-text', `hsl(${H1_deg}, 85%, 88%)`);
+
+      rootStyle.setProperty('--bg-base', '#060911');
+      rootStyle.setProperty('--bg-surface', 'rgba(10, 16, 28, 0.72)');
+      rootStyle.setProperty('--bg-surface-2', 'rgba(16, 24, 40, 0.62)');
+      rootStyle.setProperty('--bg-surface-3', 'rgba(24, 34, 56, 0.70)');
+      rootStyle.setProperty('--bg-overlay', 'rgba(6, 9, 17, 0.90)');
+      rootStyle.setProperty('--bg-player', 'rgba(10, 16, 28, 0.82)');
+
+      rootStyle.setProperty('--border', 'rgba(255, 255, 255, 0.08)');
+      rootStyle.setProperty('--border-strong', 'rgba(255, 255, 255, 0.16)');
+
+      rootStyle.setProperty('--text-primary', '#ffffff');
+      rootStyle.setProperty('--text-secondary', 'rgba(235, 243, 255, 0.72)');
+      rootStyle.setProperty('--text-muted', 'rgba(180, 202, 230, 0.50)');
+
+      if (blob1) blob1.style.background = `radial-gradient(circle, rgba(${c1_r}, ${c1_g}, ${c1_b}, 0.38) 0%, transparent 68%)`;
+      if (blob2) blob2.style.background = `radial-gradient(circle, rgba(${c2_r}, ${c2_g}, ${c2_b}, 0.30) 0%, transparent 68%)`;
+      if (blob3) blob3.style.background = `radial-gradient(circle, rgba(${c3_r}, ${c3_g}, ${c3_b}, 0.22) 0%, transparent 68%)`;
+
+      localStorage.setItem('wavevault_dynamic_accent', `rgb(${c1_r}, ${c1_g}, ${c1_b})`);
+      localStorage.setItem('wavevault_dynamic_glow', `rgba(${c1_r}, ${c1_g}, ${c1_b}, 0.38)`);
+      localStorage.setItem('wavevault_dynamic_bg', '#060911');
+      localStorage.setItem('wavevault_dynamic_surface', 'rgba(10, 16, 28, 0.72)');
     }
 
     if (window.waveformSeekbar) {
@@ -459,7 +473,7 @@ class ThemeManager {
     if (window.lyrics && window.lyrics.syncControlStates) {
       window.lyrics.syncControlStates();
     }
-    this.updateFavicon('dynamic');
+    this.updateFavicon(this.theme);
   }
 
   /**
@@ -470,6 +484,185 @@ class ThemeManager {
   onTrackChanged(trackId, track) {
     if (this.dynamicThemeEnabled) {
       this.applyDynamicColor(track || window.player?.currentTrack || { id: trackId });
+    }
+  }
+}
+
+// ── Favicon Animator (Boot Spiral Animation & Live Theme Adaptation) ─────────
+class FaviconAnimator {
+  constructor(themeManager) {
+    this.themeManager = themeManager;
+    this.canvas = document.createElement('canvas');
+    this.canvas.width = 64;
+    this.canvas.height = 64;
+    this.ctx = this.canvas.getContext('2d');
+    this.angle = 0;
+    this.lastFrameTime = 0;
+    this.fps = 18; // Smooth 18 FPS (~55ms interval)
+    this.frameInterval = 1000 / this.fps;
+    this.animId = null;
+    this.linkEl = null;
+    this.isPageVisible = true;
+    this.setupLink();
+    this.bindVisibility();
+  }
+
+  setupLink() {
+    const icons = document.querySelectorAll("link[rel*='icon']");
+    if (icons && icons.length > 0) {
+      this.linkEl = icons[0];
+      for (let i = 1; i < icons.length; i++) {
+        icons[i].parentNode?.removeChild(icons[i]);
+      }
+    } else {
+      this.linkEl = document.createElement('link');
+      this.linkEl.rel = 'icon';
+      document.head.appendChild(this.linkEl);
+    }
+  }
+
+  bindVisibility() {
+    document.addEventListener('visibilitychange', () => {
+      this.isPageVisible = !document.hidden;
+      if (this.isPageVisible && !this.animId) {
+        this.start();
+      }
+    });
+  }
+
+  start() {
+    if (this.animId) return;
+    const loop = (timestamp) => {
+      this.animId = requestAnimationFrame(loop);
+      // Reduce frame rate to 3 FPS when tab is hidden to save power
+      const interval = this.isPageVisible ? this.frameInterval : 350;
+      if (timestamp - this.lastFrameTime >= interval) {
+        this.lastFrameTime = timestamp;
+        this.renderFrame();
+      }
+    };
+    this.animId = requestAnimationFrame(loop);
+  }
+
+  stop() {
+    if (this.animId) {
+      cancelAnimationFrame(this.animId);
+      this.animId = null;
+    }
+  }
+
+  drawRoundRect(ctx, x, y, w, h, r) {
+    if (ctx.roundRect) {
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, r);
+      ctx.fill();
+    } else {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.lineTo(x + w - r, y);
+      ctx.arcTo(x + w, y, x + w, y + r, r);
+      ctx.lineTo(x + w, y + h - r);
+      ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
+      ctx.lineTo(x + r, y + h);
+      ctx.arcTo(x, y + h, x, y + h - r, r);
+      ctx.lineTo(x, y + r);
+      ctx.arcTo(x, y, x + r, y, r);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  renderFrame() {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const colors = this.themeManager.getThemeColors(this.themeManager.theme);
+    const width = 64;
+    const height = 64;
+    const cx = 32;
+    const cy = 32;
+
+    ctx.clearRect(0, 0, width, height);
+
+    // 1. Background rounded card matching theme
+    ctx.fillStyle = colors.bg;
+    this.drawRoundRect(ctx, 0, 0, width, height, 14);
+
+    // Advance rotation angle (animating fill time as boot spiral)
+    this.angle = (this.angle + 0.11) % (Math.PI * 2);
+
+    // 2. Secondary outer counter-rotating orbital ring (matching boot loading screen)
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, 27, -this.angle * 0.7, -this.angle * 0.7 + Math.PI * 0.85);
+    ctx.strokeStyle = colors.accentGlow;
+    ctx.lineWidth = 1.6;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+    ctx.restore();
+
+    // 3. Primary animated spiral sweep ring with gradient tail (matching boot loader)
+    ctx.save();
+    if (ctx.createConicGradient) {
+      const grad = ctx.createConicGradient(this.angle, cx, cy);
+      grad.addColorStop(0.0, 'transparent');
+      grad.addColorStop(0.25, colors.accentDim);
+      grad.addColorStop(0.80, colors.accent);
+      grad.addColorStop(1.0, '#ffffff');
+      ctx.strokeStyle = grad;
+    } else {
+      ctx.strokeStyle = colors.accent;
+    }
+    ctx.lineWidth = 3.6;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 22.5, this.angle, this.angle + Math.PI * 1.55);
+    ctx.stroke();
+    ctx.restore();
+
+    // 4. Center badge disc
+    ctx.fillStyle = colors.surface;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 14.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = colors.accentDim;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // 5. Sound wave equalizer bars (pulse dynamically with theme color)
+    const isPlaying = window.player && window.player.isPlaying;
+    const t = performance.now() * 0.005;
+    const barMulti = isPlaying ? 1.0 : 0.45;
+    const heights = [
+      Math.max(4, 7 + Math.sin(t * 3.1) * 3 * barMulti),
+      Math.max(6, 12 + Math.sin(t * 4.2) * 5 * barMulti),
+      Math.max(8, 16 + Math.sin(t * 5.0) * 6 * barMulti),
+      Math.max(5, 11 + Math.cos(t * 3.8) * 4 * barMulti),
+      Math.max(4, 7 + Math.cos(t * 4.5) * 3 * barMulti)
+    ];
+
+    const xs = [24, 28, 32, 36, 40];
+    ctx.lineWidth = 2.4;
+    ctx.lineCap = 'round';
+
+    for (let i = 0; i < 5; i++) {
+      const x = xs[i];
+      const h = heights[i];
+      ctx.strokeStyle = (i === 2) ? colors.accent : colors.bar;
+      ctx.beginPath();
+      ctx.moveTo(x, cy - h / 2);
+      ctx.lineTo(x, cy + h / 2);
+      ctx.stroke();
+    }
+
+    // Center vinyl core bead
+    ctx.fillStyle = colors.accent;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (this.linkEl) {
+      this.linkEl.type = 'image/png';
+      this.linkEl.href = this.canvas.toDataURL('image/png');
     }
   }
 }

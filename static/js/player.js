@@ -22,11 +22,13 @@ class AquaMusicPlayer {
     
     this.gainNode = null; // Master volume node
     this.analyser = null;  // Master visualizer analysis
+    this.limiter = null;   // Brickwall soft-knee studio limiter (anti-scratch)
 
     this.currentTrack = null;
     this.isPlaying = false;
     this.preloadedNext = false;
     this.isCrossfading = false;
+    this._crossfadeTimer = null;
     
     // Settings configurations
     this.crossfadeEnabled = true;
@@ -37,8 +39,41 @@ class AquaMusicPlayer {
     this.playbackSpeed = 1.0;
     this.isMuted = false;
     this.volume = 1.0; // Original unmodified volume
-    this.isUserSeeking = false;
     this.lastSessionCheckpoint = 0;
+    this.lastCommandTime = Date.now() / 1000;
+    this._startCommandListener();
+  }
+
+  _startCommandListener() {
+    setInterval(async () => {
+      try {
+        const res = await fetch('/api/player/command');
+        if (res.ok) {
+          const data = await res.json();
+          if (data && data.cmd && data.time > this.lastCommandTime) {
+            this.lastCommandTime = data.time;
+            if (data.cmd === 'next') {
+              this.next();
+            } else if (data.cmd === 'prev') {
+              this.prev();
+            } else if (data.cmd === 'play_pause') {
+              this.togglePlay();
+            } else if (data.cmd === 'repeat') {
+              if (window.playlists) {
+                window.playlists.cycleRepeat();
+                this.saveSession(true);
+              }
+            } else if (data.cmd === 'seek') {
+              const pos = Number(data.position);
+              if (!isNaN(pos) && pos >= 0) {
+                this.seekTo(pos);
+                this.saveSession(true);
+              }
+            }
+          }
+        }
+      } catch (_) {}
+    }, 350);
   }
 
   /**
@@ -65,7 +100,11 @@ class AquaMusicPlayer {
     // Set initial volume parameters
     this.gainA.gain.value = 1.0;
     this.gainB.gain.value = 0.0;
-    this.gainNode.gain.value = this.volume;
+    this.gainNode.gain.value = (window.AndroidBridge) ? 0.0 : this.volume;
+    if (window.AndroidBridge) {
+      this.audioA.muted = true;
+      this.audioB.muted = true;
+    }
 
     // Connect Source -> Channel Gain -> Master Gain -> EQ Chain -> Analyser -> Output
     this.sourceA.connect(this.gainA);
@@ -87,8 +126,12 @@ class AquaMusicPlayer {
       window.eq.loadSavedBands();
     }
 
+    // 4. Connect Master Analyser directly to Audio Destination for bit-perfect, pristine audio reproduction
     lastNode.connect(this.analyser);
-    this.analyser.connect(this.audioCtx.destination);
+    // In Android APK, audio is played exclusively by native MediaPlayer in AquaMediaService.
+    if (!window.AndroidBridge) {
+      this.analyser.connect(this.audioCtx.destination);
+    }
 
     // Link Visualizers to master analyser
     const visualizerCanvas = document.getElementById('mini-visualizer-canvas');
@@ -101,11 +144,44 @@ class AquaMusicPlayer {
     // Attach Event Listeners to both audio objects
     this.setupAudioListeners(this.audioA);
     this.setupAudioListeners(this.audioB);
+
+    // Watchdog: Immediately resume AudioContext if browser suspends it in background window
+    this.audioCtx.onstatechange = () => {
+      if (this.audioCtx && this.audioCtx.state === 'suspended' && this.isPlaying) {
+        this.audioCtx.resume().catch(() => {});
+      }
+    };
+
+    const recoverBackgroundAudio = () => {
+      if (this.audioCtx && this.isPlaying) {
+        if (this.audioCtx.state === 'suspended') {
+          this.audioCtx.resume().catch(() => {});
+        }
+        if (!this.isCrossfading) {
+          const now = this.audioCtx.currentTime;
+          const currentGain = (this.activeAudio === this.audioA) ? this.gainA : this.gainB;
+          if (currentGain && currentGain.gain.value < 0.05) {
+            currentGain.gain.cancelScheduledValues(now);
+            currentGain.gain.setValueAtTime(1.0, now);
+          }
+          if (this.gainNode) {
+            const vol = (window.AndroidBridge) ? 0.0 : (this.isMuted ? 0.0 : this.volume);
+            this.gainNode.gain.cancelScheduledValues(now);
+            this.gainNode.gain.setValueAtTime(vol, now);
+          }
+        }
+      }
+    };
+
+    document.addEventListener('visibilitychange', recoverBackgroundAudio);
+    window.addEventListener('focus', recoverBackgroundAudio);
+    window.addEventListener('pageshow', recoverBackgroundAudio);
   }
 
   setupAudioListeners(audioElement) {
     audioElement.addEventListener('timeupdate', () => {
       if (audioElement !== this.activeAudio) return;
+      if (window.AndroidBridge) return;
       this.onTimeUpdate();
     });
 
@@ -152,6 +228,10 @@ class AquaMusicPlayer {
 
     audioElement.addEventListener('error', (e) => {
       if (audioElement !== this.activeAudio) return;
+      if (window.AndroidBridge) {
+        console.log("[Player] Ignored web audio error in APK mode (native player handles it)");
+        return;
+      }
       if (!audioElement.src || audioElement.error?.code === 20) return; // Ignore aborts during fast track switches
 
       console.warn("[Player] Stream error encountered:", audioElement.error);
@@ -236,11 +316,11 @@ class AquaMusicPlayer {
     const track = this.resolveTrack(trackIdOrObj);
     if (!track) return;
     const trackId = track.id;
-    
+    this._lastTrackChangeTime = Date.now();
+    this.cancelOngoingCrossfade();
     this.preloadedNext = false;
     this.retryAttempt = false;
 
-    // 1. Immediately stop any active or standby playback and reset positions
     // 1. Immediately stop any active or standby playback and purge both audio sources
     try {
       this.audioA.pause();
@@ -253,7 +333,6 @@ class AquaMusicPlayer {
       this.audioB.currentTime = 0;
     } catch (_) {}
 
-    this.isCrossfading = false;
     this.hasTriggeredAutoCrossfade = false;
 
     // Clear standby channel source so old stream never overlaps
@@ -286,14 +365,21 @@ class AquaMusicPlayer {
     this.applyReplayGain(track);
     
     if (this.gainNode && this.audioCtx) {
-      this.gainNode.gain.setValueAtTime(this.isMuted ? 0.0 : this.volume, this.audioCtx.currentTime);
+      const vol = (window.AndroidBridge) ? 0.0 : (this.isMuted ? 0.0 : this.volume);
+      this.gainNode.gain.setValueAtTime(vol, this.audioCtx.currentTime);
+    }
+    if (window.AndroidBridge) {
+      this.activeAudio.muted = true;
+      this.standbyAudio.muted = true;
     }
 
     this.activeAudio.play().then(() => {
       this.isPlaying = true;
       this.updatePlayPauseButton();
     }).catch(err => {
-      console.warn("[Player] play() deferred by browser policy:", err);
+      if (err && err.name !== 'AbortError' && !err.message?.includes('aborted')) {
+        console.warn("[Player] play() deferred by browser policy:", err);
+      }
     });
 
     this.isPlaying = true;
@@ -388,14 +474,28 @@ class AquaMusicPlayer {
   }
 
   seekTo(seconds) {
-    if (!this.currentTrack || !this.activeAudio) return;
+    if (!this.currentTrack) return;
     if (isNaN(seconds) || !isFinite(seconds) || seconds < 0) seconds = 0;
     const dur = this.getDuration();
     if (dur > 0 && isFinite(dur)) {
       seconds = Math.min(seconds, dur);
     }
+    
+    this.lastSeekTimestamp = Date.now();
+    this.lastSeekTargetSec = seconds;
+
+    if (window.AndroidBridge && window.AndroidBridge.seekTo) {
+      window.AndroidBridge.seekTo(Math.floor(seconds * 1000));
+      if (this.activeAudio) {
+        try { this.activeAudio.currentTime = seconds; } catch (_) {}
+      }
+      this.onTimeUpdate();
+      this.saveSession(true);
+      return;
+    }
+    
     try {
-      this.activeAudio.currentTime = seconds;
+      if (this.activeAudio) this.activeAudio.currentTime = seconds;
     } catch (e) {
       console.warn("[Player] seekTo error:", e);
     }
@@ -482,6 +582,13 @@ class AquaMusicPlayer {
      ---------------------------------------------------- */
   async crossfadeTo(nextTrackId) {
     if (this.isCrossfading) return;
+
+    // Skip crossfade on Android - native MediaPlayer handles transitions
+    if (window.AndroidBridge) {
+      await this.playTrack(nextTrackId, true);
+      return;
+    }
+
     this.isCrossfading = true;
 
     const nextTrack = this.resolveTrack(nextTrackId);
@@ -515,7 +622,9 @@ class AquaMusicPlayer {
     try {
       await this.standbyAudio.play();
     } catch (e) {
-      console.warn("Standby play failed", e);
+      if (e && e.name !== 'AbortError' && !e.message?.includes('aborted')) {
+        console.warn("Standby play failed", e);
+      }
     }
 
     // --- INSTANT UI SWAP ---
@@ -527,28 +636,106 @@ class AquaMusicPlayer {
     this.currentTrack = nextTrack;
     this.resetTimelineUI(nextTrack);
     this.onTrackChanged(nextTrack);
+    // 3. True Studio Equal-Power Crossfade (DSP audio thread automation)
+    // Constant-power law: cos^2(theta) + sin^2(theta) = 1.0 (eliminates mid-crossfade volume dips)
+    const isHidden = (typeof document !== 'undefined' && document.hidden);
+    const duration = isHidden ? 0.6 : Math.max(1, this.crossfadeDuration || 5);
+    this._crossfadeStartTime = Date.now();
+    const numSamples = 256;
+    const curveOut = new Float32Array(numSamples);
+    const curveIn = new Float32Array(numSamples);
 
-
-    // 3. Smooth cross-fade channel gains in parallel
-    const steps = 40;
-    const stepTime = (this.crossfadeDuration * 1000) / steps;
-
-    for (let i = 0; i <= steps; i++) {
-      const progress = i / steps;
-      // Exponential power curve crossfade
-      const outVal = Math.cos(progress * Math.PI / 2);
-      const inVal = Math.sin(progress * Math.PI / 2);
-      
-      currentGainNode.gain.setValueAtTime(outVal * currentTargetGain, this.audioCtx.currentTime);
-      standbyGainNode.gain.setValueAtTime(inVal * targetGain, this.audioCtx.currentTime);
-      
-      await new Promise(r => setTimeout(r, stepTime));
+    for (let i = 0; i < numSamples; i++) {
+      const p = i / (numSamples - 1);
+      curveOut[i] = Math.cos(p * 0.5 * Math.PI) * currentTargetGain;
+      curveIn[i] = Math.sin(p * 0.5 * Math.PI) * targetGain;
     }
 
-    // 4. Finalize
-    // The old track is now in standbyAudio, so we pause it.
-    this.standbyAudio.pause();
+    const now = this.audioCtx.currentTime;
+    currentGainNode.gain.cancelScheduledValues(now);
+    standbyGainNode.gain.cancelScheduledValues(now);
+    currentGainNode.gain.setValueCurveAtTime(curveOut, now, duration);
+    standbyGainNode.gain.setValueCurveAtTime(curveIn, now, duration);
+
+    // Trigger visual cross-dissolve animation for cover art, metadata, and lyrics backdrop
+    this.animateUICrossfade();
+
+    // 4. Safely finalize fading track upon curve completion
+    if (this._crossfadeTimer) clearTimeout(this._crossfadeTimer);
+    const fadingAudio = this.standbyAudio;
+    this._crossfadeTimer = setTimeout(() => {
+      if (fadingAudio && fadingAudio !== this.activeAudio) {
+        fadingAudio.pause();
+      }
+      this.isCrossfading = false;
+      this._crossfadeTimer = null;
+      this._crossfadeStartTime = 0;
+      if (this.audioCtx) {
+        const tNow = this.audioCtx.currentTime;
+        standbyGainNode.gain.cancelScheduledValues(tNow);
+        standbyGainNode.gain.setValueAtTime(targetGain, tNow);
+      }
+    }, duration * 1000);
+  }
+
+  cancelOngoingCrossfade() {
+    if (this._crossfadeTimer) {
+      clearTimeout(this._crossfadeTimer);
+      this._crossfadeTimer = null;
+    }
+    this._crossfadeStartTime = 0;
     this.isCrossfading = false;
+    if (this.audioCtx) {
+      const now = this.audioCtx.currentTime;
+      if (this.gainA) {
+        this.gainA.gain.cancelScheduledValues(now);
+        this.gainA.gain.setValueAtTime(this.activeAudio === this.audioA ? 1.0 : 0.0, now);
+      }
+      if (this.gainB) {
+        this.gainB.gain.cancelScheduledValues(now);
+        this.gainB.gain.setValueAtTime(this.activeAudio === this.audioB ? 1.0 : 0.0, now);
+      }
+    }
+  }
+
+  animateUICrossfade() {
+    const art = document.getElementById('current-art');
+    const title = document.getElementById('current-title');
+    const artist = document.getElementById('current-artist');
+    const lyricsArt = document.getElementById('lyrics-cover-art');
+    
+    [art, lyricsArt].forEach(el => {
+      if (el) {
+        el.classList.remove('crossfade-art-anim');
+        void el.offsetWidth;
+        el.classList.add('crossfade-art-anim');
+      }
+    });
+
+    [title, artist].forEach(el => {
+      if (el && el.parentElement) {
+        el.parentElement.classList.remove('crossfade-meta-anim');
+        void el.parentElement.offsetWidth;
+        el.parentElement.classList.add('crossfade-meta-anim');
+      }
+    });
+  }
+
+  onNativeProgress(posMs, durMs) {
+    if (!this.currentTrack || this.isUserSeeking) return;
+    const posSec = posMs / 1000.0;
+
+    // Guard against seek rubber-banding: ignore stale pre-seek ticks received immediately after seeking
+    if (this.lastSeekTimestamp && (Date.now() - this.lastSeekTimestamp < 1200)) {
+      if (Math.abs(posSec - (this.lastSeekTargetSec || 0)) > 2.0) {
+        return;
+      }
+    }
+
+    try {
+      this.activeAudio.currentTime = posSec;
+    } catch (_) {}
+    this.onTimeUpdate();
   }
 
   onTimeUpdate() {
@@ -589,6 +776,17 @@ class AquaMusicPlayer {
       }
     }
 
+    // Sync exact playhead with OS MediaSession / MPRIS
+    if ('mediaSession' in navigator && 'setPositionState' in navigator.mediaSession && duration > 0 && isFinite(duration) && curTime <= duration) {
+      try {
+        navigator.mediaSession.setPositionState({
+          duration: Math.max(1, duration),
+          playbackRate: this.playbackSpeed || 1.0,
+          position: Math.max(0, Math.min(curTime, duration))
+        });
+      } catch (_) {}
+    }
+
     // Update Waveform progress
     if (window.waveformSeekbar && !this.isUserSeeking) {
       window.waveformSeekbar.updateProgress(progressPercent);
@@ -608,6 +806,30 @@ class AquaMusicPlayer {
       
       // Second hand spins 1 full rotation every 60 seconds
       secHand.style.transform = `rotate(${(curTime % 60) / 60 * 360}deg)`;
+    }
+
+    // Background AudioContext and crossfade recovery watchdog
+    if (this.isPlaying && this.audioCtx) {
+      if (this.audioCtx.state === 'suspended') {
+        this.audioCtx.resume().catch(() => {});
+      }
+      if (this.isCrossfading && this._crossfadeStartTime) {
+        const elapsedSec = (Date.now() - this._crossfadeStartTime) / 1000;
+        if (elapsedSec > ((this.crossfadeDuration || 5) + 0.8)) {
+          this.cancelOngoingCrossfade();
+          if (this.standbyAudio && this.standbyAudio !== this.activeAudio) {
+            this.standbyAudio.pause();
+          }
+        }
+      }
+      if (!this.isCrossfading) {
+        const currentGain = (this.activeAudio === this.audioA) ? this.gainA : this.gainB;
+        if (currentGain && currentGain.gain.value < 0.05) {
+          const now = this.audioCtx.currentTime;
+          currentGain.gain.cancelScheduledValues(now);
+          currentGain.gain.setValueAtTime(1.0, now);
+        }
+      }
     }
 
     // Update active Lyrics scrolling lines
@@ -642,15 +864,18 @@ class AquaMusicPlayer {
   saveSession(force = false) {
     const now = Date.now();
     if (!force && now - this.lastSessionCheckpoint < 5000) return;
-    if (!this.currentTrack) return;
     this.lastSessionCheckpoint = now;
+    const trackId = this.currentTrack ? this.currentTrack.id : (localStorage.getItem('wavevault_last_track_id') || '');
     const session = {
-      trackId: this.currentTrack.id,
-      position: Number.isFinite(this.activeAudio.currentTime) ? this.activeAudio.currentTime : 0,
+      trackId: trackId,
+      position: Number.isFinite(this.activeAudio?.currentTime) ? this.activeAudio.currentTime : 0,
       wasPlaying: this.isPlaying,
+      repeatMode: window.playlists ? window.playlists.repeatMode : 'off',
       savedAt: now
     };
-    localStorage.setItem('wavevault_last_track_id', session.trackId);
+    if (trackId) {
+      localStorage.setItem('wavevault_last_track_id', trackId);
+    }
     localStorage.setItem('wavevault_last_position', session.position.toString());
     window.api.saveState('playback', session).catch(error =>
       console.warn('Could not save playback session.', error)
@@ -671,6 +896,11 @@ class AquaMusicPlayer {
   onTrackEnded() {
     if (this.isCrossfading) return;
     
+    // Guard against premature ended event triggered during track swap or load
+    if (this._lastTrackChangeTime && (Date.now() - this._lastTrackChangeTime < 1500)) {
+      return;
+    }
+
     // Fire Sleep Timer checks if running
     if (window.sleepTimer) {
       if (window.sleepTimer.onTrackEnded()) return;
@@ -686,6 +916,10 @@ class AquaMusicPlayer {
   }
 
   next() {
+    const now = Date.now();
+    if (this._lastManualNext && (now - this._lastManualNext < 500)) return;
+    this._lastManualNext = now;
+
     if (!window.playlists) return;
     const track = window.playlists.nextTrack(true);
     if (track) {
@@ -696,6 +930,10 @@ class AquaMusicPlayer {
   }
 
   prev() {
+    const now = Date.now();
+    if (this._lastManualPrev && (now - this._lastManualPrev < 500)) return;
+    this._lastManualPrev = now;
+
     if (!window.playlists) return;
     const track = window.playlists.prevTrack(true);
     if (track) {
@@ -751,23 +989,38 @@ class AquaMusicPlayer {
     this.saveSession(true);
 
     // Trigger theme dynamic color swaps
-    if (window.themes) {
-      window.themes.onTrackChanged(track.id, track);
+    try {
+      if (window.themes?.onTrackChanged) {
+        window.themes.onTrackChanged(track.id, track);
+      }
+    } catch (e) {
+      console.warn("[Player] Themes onTrackChanged error:", e);
     }
 
     // Trigger waveform canvas loader
-    if (window.waveformSeekbar) {
-      window.waveformSeekbar.loadTrackWaveform(track.id);
+    try {
+      if (window.waveformSeekbar?.loadTrackWaveform) {
+        window.waveformSeekbar.loadTrackWaveform(track.id);
+      }
+    } catch (e) {
+      console.warn("[Player] Waveform load error:", e);
     }
 
-    // Ensure lyrics and its player view are updated and cached offline
-    if (window.lyrics) {
-      window.lyrics.onTrackChanged(track);
+    // Ensure lyrics and its player view are updated
+    try {
+      if (window.lyrics?.onTrackChanged) {
+        window.lyrics.onTrackChanged(track);
+      }
+    } catch (e) {
+      console.warn("[Player] Lyrics onTrackChanged error:", e);
     }
-
 
     // Register OS Media Session bindings
-    this.updateMediaSession(track);
+    try {
+      this.updateMediaSession(track);
+    } catch (e) {
+      console.warn("[Player] MediaSession update error:", e);
+    }
   }
 
   getDuration() {
@@ -797,6 +1050,14 @@ class AquaMusicPlayer {
       if (window.lucide) {
         window.lucide.createIcons({ nodeList: [playIcon] });
       }
+    }
+
+    if (window.lyrics?.syncPlayPauseButton) {
+      window.lyrics.syncPlayPauseButton();
+    }
+
+    if ('mediaSession' in navigator && 'playbackState' in navigator.mediaSession) {
+      navigator.mediaSession.playbackState = this.isPlaying ? 'playing' : 'paused';
     }
   }
 
@@ -891,41 +1152,48 @@ class AquaMusicPlayer {
     // Like button state
     this.updateLikeButton(track.id);
 
-    // Toggle active song highlight class in song-row lists
+    const actualTrackId = track?.id ? String(track.id) : (trackId && typeof trackId !== 'object' ? String(trackId) : '');
+
+    // Toggle active song highlight class in song-row lists across DOM
     document.querySelectorAll('.song-row').forEach(row => {
-      row.classList.toggle('active-playing', row.dataset.id === trackId);
+      row.classList.toggle('active-playing', String(row.dataset.id) === actualTrackId);
     });
 
     // Wait for the current view to finish rendering, then map the playing
-    // track to that view's exact row. Do not use the Songs virtual list while
-    // the user is looking at a playlist, folder, or queue.
-    requestAnimationFrame(() => requestAnimationFrame(() => this.syncPlayingRowToCurrentView(trackId)));
+    // track to that view's exact row and center it in the playlist table.
+    requestAnimationFrame(() => requestAnimationFrame(() => this.syncPlayingRowToCurrentView(actualTrackId)));
   }
 
   syncPlayingRowToCurrentView(trackId) {
+    if (!trackId) return;
+    const tid = String(trackId);
     const currentView = window.mainApp?.currentView;
-    if (currentView === 'songs') {
-      window.library?.scrollToTrack?.(trackId);
+    if (currentView === 'songs' || currentView === 'favorites') {
+      window.library?.scrollToTrack?.(tid);
       return;
     }
 
     const contentArea = document.getElementById('content-area');
     if (!contentArea) return;
     const row = [...contentArea.querySelectorAll('.song-row')]
-      .find(candidate => candidate.dataset.id === trackId);
+      .find(candidate => String(candidate.dataset.id) === tid);
     if (!row) return; // The playing track is not part of the view the user chose.
 
-    const scrollParent = this.findScrollParent(row, contentArea);
-    if (!scrollParent) return;
+    row.classList.add('active-playing');
 
-    const rowRect = row.getBoundingClientRect();
-    const parentRect = scrollParent.getBoundingClientRect();
-    const targetTop = Math.max(
-      0,
-      scrollParent.scrollTop + rowRect.top - parentRect.top - (parentRect.height - rowRect.height) / 2
-    );
-    if (Math.abs(scrollParent.scrollTop - targetTop) > 4) {
-      scrollParent.scrollTo({ top: targetTop, behavior: 'smooth' });
+    const scrollParent = this.findScrollParent(row, contentArea);
+    if (scrollParent) {
+      const rowRect = row.getBoundingClientRect();
+      const parentRect = scrollParent.getBoundingClientRect();
+      const targetTop = Math.max(
+        0,
+        scrollParent.scrollTop + rowRect.top - parentRect.top - (parentRect.height - rowRect.height) / 2
+      );
+      if (Math.abs(scrollParent.scrollTop - targetTop) > 4) {
+        scrollParent.scrollTo({ top: targetTop, behavior: 'smooth' });
+      }
+    } else {
+      row.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
     }
 
     row.classList.remove('jump-pulse');
@@ -965,17 +1233,26 @@ class AquaMusicPlayer {
   }
 
   updateMediaSession(track) {
-    if (!('mediaSession' in navigator)) return;
+    if (!('mediaSession' in navigator) || !track) return;
+
+    let artUrl = track.thumbnail || (track.id ? `/api/art/${track.id}` : '/static/img/cover_placeholder.png');
+    try {
+      artUrl = new URL(artUrl, window.location.origin).href;
+    } catch (_) {}
 
     navigator.mediaSession.metadata = new MediaMetadata({
-      title: track.title,
-      artist: track.artist,
-      album: track.album,
+      title: track.title || 'Unknown Title',
+      artist: track.artist || 'AquaMusic',
+      album: track.album || 'AquaMusic',
       artwork: [
-        { src: `/api/art/${track.id}`, sizes: '256x256', type: 'image/jpeg' },
-        { src: `/api/art/${track.id}`, sizes: '512x512', type: 'image/jpeg' }
+        { src: artUrl, sizes: '256x256', type: 'image/jpeg' },
+        { src: artUrl, sizes: '512x512', type: 'image/jpeg' }
       ]
     });
+
+    if ('playbackState' in navigator.mediaSession) {
+      navigator.mediaSession.playbackState = this.isPlaying ? 'playing' : 'paused';
+    }
 
     navigator.mediaSession.setActionHandler('play', () => this.softResume());
     navigator.mediaSession.setActionHandler('pause', () => this.softPause());
@@ -1043,14 +1320,27 @@ class AquaMusicPlayer {
     const trackId = this.currentTrack.id;
     const currentRating = window.ratings.getRating(trackId);
     const isLiked = currentRating >= 4;
-    
-    if (isLiked) {
-      window.ratings.setRating(trackId, 0, true);
-      window.toast.show('Removed from Liked Music', 'info');
-    } else {
-      window.ratings.setRating(trackId, 5, true);
-      window.toast.show('Added to Liked Music', 'success');
+    const nextLiked = !isLiked;
 
+    // 1. Instant Synchronous Optimistic UI Update (0ms latency)
+    const btnMain = document.getElementById('btn-like-track');
+    const btnLyrics = document.getElementById('lyrics-btn-like');
+    [btnMain, btnLyrics].filter(Boolean).forEach(btn => {
+      btn.classList.toggle('liked', nextLiked);
+      btn.classList.toggle('active', nextLiked);
+      btn.title = nextLiked ? 'Unlike this track' : 'Like this track';
+      btn.style.color = nextLiked ? 'var(--accent)' : '';
+      const svg = btn.querySelector('svg');
+      if (svg) {
+        svg.style.fill = nextLiked ? 'var(--accent)' : 'none';
+        svg.style.stroke = nextLiked ? 'var(--accent)' : 'currentColor';
+      }
+    });
+
+    this.triggerPulse(btnMain);
+    this.triggerPulse(btnLyrics);
+
+    if (nextLiked) {
       // Heart pop animation overlay on cover art in both views
       const heartAnim = document.getElementById('heart-anim-overlay');
       if (heartAnim) {
@@ -1064,14 +1354,14 @@ class AquaMusicPlayer {
       }
     }
 
-    const btnMain = document.getElementById('btn-like-track');
-    const btnLyrics = document.getElementById('lyrics-btn-like');
-    this.triggerPulse(btnMain);
-    this.triggerPulse(btnLyrics);
+    // 2. Persist state in background
+    if (nextLiked) {
+      window.ratings.setRating(trackId, 5, true);
+    } else {
+      window.ratings.setRating(trackId, 0, true);
+    }
 
-    this.updateLikeButton(trackId);
-    
-    // Refresh star widget too
+    // Refresh star widget
     const starsWidget = document.getElementById('nowplaying-stars-widget');
     if (starsWidget) window.ratings.render(starsWidget, trackId, true);
   }

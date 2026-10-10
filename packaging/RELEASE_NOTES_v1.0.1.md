@@ -30,7 +30,7 @@
 - Auto-reacquires wake locks on visibility changes, window focus, user gestures, and playback state changes with 15-second heartbeat monitor.
 
 #### 📦 Download Packages
-- **Linux Debian / Ubuntu / Kali / Mint**: `aquamusic_1.0.1_amd64.deb` (283 KB)
+- **Linux Debian / Ubuntu / Kali / Mint**: `aquamusic_1.0.1_all.deb` (Self-contained, includes GNOME Lock Screen Extension & offline dependencies)
 - **Windows Setup Installer**: `AquaMusic-1.0.1-Setup.exe` (533 KB)
 - **Windows Portable Standalone**: `AquaMusic-1.0.1-win64-portable.zip` (491 KB)
 

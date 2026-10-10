@@ -26,7 +26,14 @@ class WakeLockManager {
   }
 
   init() {
-    // 1. Restore user preference (default: enabled)
+    // If running inside Android native app or mobile WebView, do NOT force display awake with hardware video loop
+    // This allows the Android OS default screen timeout to blank/sleep naturally, saving battery and screen life.
+    if (typeof window !== 'undefined' && (window.AndroidBridge || navigator.userAgent.includes('AquaMusic'))) {
+      this.enabled = false;
+      return;
+    }
+
+    // 1. Restore user preference (default: enabled on desktop/kiosk, disabled on mobile)
     const saved = localStorage.getItem('wavevault_keep_awake');
     this.enabled = (saved === null || saved === 'true');
 
@@ -182,38 +189,26 @@ class WakeLockManager {
   }
 
   /**
-   * Continuous Web Audio Carrier:
-   * Keeps audio subsystem and OS media power manager alive.
+   * Audio Carrier:
+   * Disabled - AquaMusic is already a music player. Running a background
+   * oscillator introduces audio distortion and triggers browser autoplay restrictions.
    */
   initAudioCarrier() {
-    try {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (!AudioCtx) return;
-
-      if (!this.audioCtx) {
-        this.audioCtx = new AudioCtx();
-      }
-
-      if (!this.carrierNode && this.audioCtx) {
-        const osc = this.audioCtx.createOscillator();
-        const gain = this.audioCtx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(30, this.audioCtx.currentTime);
-        // Inaudible amplitude (0.00001) keeps DAC/audio server hardware clock streaming
-        gain.gain.setValueAtTime(0.00001, this.audioCtx.currentTime);
-        osc.connect(gain);
-        gain.connect(this.audioCtx.destination);
-        osc.start();
-        this.carrierNode = osc;
-      }
-    } catch (e) {
-      // Audio context might be restricted before first click
-    }
+    // No-op: keep-awake handled cleanly by W3C WakeLock + hardware video engine
   }
 
   resumeAudioCarrier() {
-    if (this.audioCtx && this.audioCtx.state === 'suspended') {
-      this.audioCtx.resume().catch(() => {});
+    // No-op
+  }
+
+  requestLock() {
+    return this.requestNativeWakeLock();
+  }
+
+  releaseLock() {
+    if (this.sentinel) {
+      try { this.sentinel.release(); } catch (_) {}
+      this.sentinel = null;
     }
   }
 
@@ -340,7 +335,7 @@ class WakeLockManager {
     }
   }
 
-  setEnabled(val) {
+  setEnabled(val, showToast = false) {
     this.enabled = !!val;
     localStorage.setItem('wavevault_keep_awake', this.enabled ? 'true' : 'false');
 
@@ -350,7 +345,7 @@ class WakeLockManager {
       this.requestNativeWakeLock();
       this.startHeartbeatLoop();
       this.updateUIStatus(true);
-      if (window.toast) {
+      if (showToast && window.toast) {
         window.toast.show("Display Keep-Awake enabled: Screen will not sleep", "info");
       }
     } else {
@@ -366,7 +361,7 @@ class WakeLockManager {
         this.heartbeatTimer = null;
       }
       this.updateUIStatus(false);
-      if (window.toast) {
+      if (showToast && window.toast) {
         window.toast.show("Display Keep-Awake disabled: Default OS screen sleep restored", "info");
       }
     }

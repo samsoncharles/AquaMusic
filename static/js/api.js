@@ -1,12 +1,54 @@
 // AquaMusic API Fetch Wrapper
 window.api = {
   /**
+   * Returns a persistent unique client identifier stored per-browser/device.
+   */
+  getClientId() {
+    let id = localStorage.getItem('aqua_client_id');
+    if (!id || typeof id !== 'string') {
+      id = 'guest_' + Math.random().toString(36).substring(2, 10) + '_' + Date.now().toString(36);
+      localStorage.setItem('aqua_client_id', id);
+    }
+    if (!document.cookie.includes('aqua_client_id=')) {
+      document.cookie = `aqua_client_id=${encodeURIComponent(id)}; path=/; max-age=31536000; SameSite=Lax`;
+    }
+    return id;
+  },
+
+  /**
    * Helper to perform fetch requests with error bounds.
    */
   async request(url, options = {}) {
     try {
+      options.headers = options.headers || {};
+      const token = localStorage.getItem('aqua_session_token');
+      if (token) {
+        if (options.headers instanceof Headers) {
+          if (!options.headers.has('X-Aqua-Session')) options.headers.set('X-Aqua-Session', token);
+        } else if (!options.headers['X-Aqua-Session']) {
+          options.headers['X-Aqua-Session'] = token;
+        }
+      }
+
+      const clientId = this.getClientId();
+      if (clientId) {
+        if (options.headers instanceof Headers) {
+          if (!options.headers.has('X-Aqua-Client-Id')) options.headers.set('X-Aqua-Client-Id', clientId);
+        } else if (!options.headers['X-Aqua-Client-Id']) {
+          options.headers['X-Aqua-Client-Id'] = clientId;
+        }
+      }
+
       const response = await fetch(url, options);
       if (!response.ok) {
+        if (response.status === 401) {
+          try {
+            const errJson = await response.clone().json();
+            if (errJson && errJson.access_required && window.accessManager) {
+              window.accessManager.showGuestRequestModal();
+            }
+          } catch (_) {}
+        }
         const text = await response.text();
         throw new Error(text || `HTTP ${response.status}`);
       }
@@ -16,7 +58,11 @@ window.api = {
       }
       return await response.text();
     } catch (error) {
-      console.error(`[API Error] Request failed to: ${url}`, error);
+      if (!options.silent) {
+        if (error && error.name !== 'AbortError' && !error.message?.includes('aborted')) {
+          console.warn(`[API Error] Request failed to: ${url}`, error.message || error);
+        }
+      }
       throw error;
     }
   },
@@ -53,14 +99,15 @@ window.api = {
   },
 
   getState(key) {
-    return this.request(`/api/state/${encodeURIComponent(key)}`);
+    return this.request(`/api/state/${encodeURIComponent(key)}`, { silent: true });
   },
 
   saveState(key, value) {
     return this.request(`/api/state/${encodeURIComponent(key)}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(value)
+      body: JSON.stringify(value),
+      silent: true
     });
   },
 
@@ -126,7 +173,7 @@ window.api = {
     if (artist) params.append('artist', artist);
     const qs = params.toString();
     if (qs) url += `?${qs}`;
-    return this.request(url);
+    return this.request(url, { silent: true });
   },
 
   /** Persists lyrics to offline disk storage. */
@@ -180,10 +227,11 @@ window.api = {
 
   /** Start Playlist Download */
   downloadPlaylist(url) {
-    return this.request('/api/download/playlist', {
+    const cleanUrl = (url || '').trim();
+    return this.request(`/api/download/playlist?url=${encodeURIComponent(cleanUrl)}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url })
+      body: JSON.stringify({ url: cleanUrl })
     });
   },
 
@@ -211,5 +259,54 @@ window.api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name, content, filepath })
     });
+  },
+
+  /** Access Control API (Port 80 vs Port 5000) */
+  getAccessMe() {
+    return this.request('/api/access/me');
+  },
+
+  sendAccessRequest() {
+    return this.request('/api/access/request', { method: 'POST' });
+  },
+
+  checkAccessStatus(reqId = '') {
+    return this.request(`/api/access/status${reqId ? `?id=${encodeURIComponent(reqId)}` : ''}`);
+  },
+
+  getPendingAccessRequests() {
+    return this.request('/api/access/pending', { silent: true });
+  },
+
+  decideAccessRequest(reqId, decision, duration = 'lifetime') {
+    return this.request('/api/access/decide', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ request_id: reqId, decision, duration })
+    });
+  },
+
+  getActiveSessions() {
+    return this.request('/api/access/sessions');
+  },
+
+  revokeSession(token) {
+    return this.request(`/api/access/sessions/${encodeURIComponent(token)}`, {
+      method: 'DELETE'
+    });
+  },
+
+  /** Lyrics Analysis & Online Batch Fetcher */
+  analyzeLyrics() {
+    return this.request('/api/lyrics/analyze');
+  },
+
+  batchFetchLyrics() {
+    return this.request('/api/lyrics/batch-fetch', { method: 'POST' });
+  },
+
+  getLyricsBatchStatus() {
+    return this.request('/api/lyrics/batch-status');
   }
 };
+

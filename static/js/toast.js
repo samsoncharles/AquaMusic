@@ -16,6 +16,15 @@ class ToastManager {
    * @param {Object} action - Optional object with { text, callback }
    */
   show(message, type = 'info', duration = 3500, action = null) {
+    if (!message) return null;
+
+    // Suppress unwanted initial boot toasts
+    if (message.includes("Display Keep-Awake") || message.includes("Mono audio mode")) {
+      if (typeof performance !== 'undefined' && performance.now() < 6000) {
+        return null;
+      }
+    }
+
     if (!this.container) {
       this.init();
     }

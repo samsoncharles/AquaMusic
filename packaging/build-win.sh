@@ -42,8 +42,8 @@ cd "$ROOT_DIR"
 # 3. Build Standalone Portable Zip Release
 echo "--> Creating AquaMusic portable ZIP package..."
 cd "$WIN_BUILD_DIR"
-rm -f "$RELEASE_DIR/AquaMusic-1.0.1-win64-portable.zip"
-zip -q -r "$RELEASE_DIR/AquaMusic-1.0.1-win64-portable.zip" AquaMusic/
+rm -f "$RELEASE_DIR/AquaMusic-1.0.2-win64-portable.zip"
+zip -q -r "$RELEASE_DIR/AquaMusic-1.0.2-win64-portable.zip" AquaMusic/
 cd "$ROOT_DIR"
 
 # 4. Build Single-File Setup Executable with NSIS

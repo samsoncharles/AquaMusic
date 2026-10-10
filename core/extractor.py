@@ -62,9 +62,11 @@ def _base_opts() -> dict:
         "socket_timeout": 15,
         "http_chunk_size": 10485760,
         "concurrent_fragment_downloads": 4,
+        "js_runtimes": {"node": {}, "quickjs": {}, "deno": {}},
+        "remote_components": ["ejs:github"],
         "extractor_args": {
             "youtube": {
-                "player_client": ["web_embedded", "web", "tv"],
+                "player_client": ["android", "ios", "web_embedded"],
             }
         },
     }
@@ -386,13 +388,13 @@ def get_stream_url(video_id: str, force_refresh: bool = False) -> dict | None:
                     return cached
 
     opts = _base_opts()
-    # ba[ext=m4a]/ba[ext=webm]/bestaudio[abr<=160] avoids throttled 263k formats
-    opts["format"] = "ba[ext=m4a]/ba[ext=webm]/bestaudio[abr<=160]/bestaudio"
+    # ba[ext=m4a]/ba[ext=webm]/bestaudio[abr<=160] with ba/b/best fallback
+    opts["format"] = "ba[ext=m4a]/ba[ext=webm]/bestaudio[abr<=160]/bestaudio/ba/b/best"
 
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(
-                f"https://music.youtube.com/watch?v={video_id}",
+                f"https://www.youtube.com/watch?v={video_id}",
                 download=False,
             )
 

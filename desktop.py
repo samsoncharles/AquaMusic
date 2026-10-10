@@ -61,10 +61,28 @@ class AquaMusicWindow(QMainWindow):
         super().closeEvent(event)
 
 
+def auto_enable_gnome_lockscreen():
+    """Ensure AquaMusic GNOME Lock Screen extension is deployed to user directory and enabled."""
+    try:
+        import os, shutil, subprocess
+        uuid = 'aquamusic-lockscreen@samson.mahakama'
+        user_ext = os.path.expanduser(f'~/.local/share/gnome-shell/extensions/{uuid}')
+        sys_ext = f'/usr/share/gnome-shell/extensions/{uuid}'
+        if os.path.exists(sys_ext) and not os.path.exists(user_ext):
+            os.makedirs(os.path.dirname(user_ext), exist_ok=True)
+            shutil.copytree(sys_ext, user_ext, dirs_exist_ok=True)
+        if shutil.which('gnome-extensions'):
+            subprocess.run(['gnome-extensions', 'enable', uuid], capture_output=True, timeout=3)
+    except Exception:
+        pass
+
+
 def main():
     parser = argparse.ArgumentParser(description='AquaMusic desktop player')
     parser.add_argument('media', nargs='*', help='audio files supplied by Open With')
     args = parser.parse_args()
+
+    auto_enable_gnome_lockscreen()
 
     media_paths = []
     for item in args.media:

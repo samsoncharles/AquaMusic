@@ -177,29 +177,21 @@ def _make_postprocessor_hook(callback, video_id: str):
 
 def fetch_and_save_lrc(artist: str, title: str, dest_mp3_path: str):
     """
-    Attempt to fetch synchronized LRC lyrics from LRCLIB and save as .lrc next to dest_mp3_path.
+    Attempt to fetch validated synchronized LRC lyrics using multi-provider waterfall and save as .lrc next to dest_mp3_path.
     """
     try:
+        from core.lyrics_providers import LyricsEngine
         clean_title = re.sub(r'\(Official.*?\)|\[Official.*?\]|\(Music Video\)|\(Audio\)|\[Audio\]|ft\..*|feat\..*', '', title, flags=re.IGNORECASE).strip()
         clean_artist = re.sub(r'VEVO|Official', '', artist, flags=re.IGNORECASE).strip()
-        query = f"{clean_artist} {clean_title}".strip()
-        if not query:
+        if not clean_title:
             return
 
-        import requests
-        resp = requests.get(
-            f"https://lrclib.net/api/search?q={requests.utils.quote(query)}",
-            timeout=5
-        )
-        if resp.status_code == 200:
-            data = resp.json()
-            if isinstance(data, list) and data:
-                match = next((x for x in data if x.get("syncedLyrics")), data[0])
-                lyrics_content = match.get("syncedLyrics") or match.get("plainLyrics")
-                if lyrics_content:
-                    lrc_path = os.path.splitext(dest_mp3_path)[0] + ".lrc"
-                    with open(lrc_path, "w", encoding="utf-8") as f:
-                        f.write(lyrics_content)
+        res = LyricsEngine.fetch_synced_lyrics(title=clean_title, artist=clean_artist)
+        if res and res.get('type') == 'lrc' and res.get('content'):
+            lrc_path = os.path.splitext(dest_mp3_path)[0] + ".lrc"
+            with open(lrc_path, "w", encoding="utf-8") as f:
+                f.write(res['content'])
+            print(f"[Downloader] Saved verified synced lyrics for: {clean_title} ({res.get('provider')})")
     except Exception as e:
         print(f"[Downloader] Failed to fetch LRC for {dest_mp3_path}: {e}")
 
@@ -315,9 +307,11 @@ def download_track(
             "buffer_size": 16384,
             "retries": 5,
             "fragment_retries": 5,
+            "js_runtimes": {"node": {}, "quickjs": {}, "deno": {}},
+            "remote_components": ["ejs:github"],
             "extractor_args": {
                 "youtube": {
-                    "player_client": ["web_embedded", "web", "tv"],
+                    "player_client": ["android", "ios", "web_embedded"],
                 }
             },
             "postprocessor_args": {
@@ -395,6 +389,8 @@ def download_track(
                 percent=100,
                 filepath=filepath,
                 filename=current_filename,
+                download_ready=True,
+                download_url=f"/api/download/file/{video_id}",
             )
 
             if progress_callback:
@@ -502,8 +498,15 @@ def download_playlist(
         )
 
         with lock:
+            finished_item = None
             if res.get("success"):
                 completed += 1
+                finished_item = {
+                    "video_id": vid,
+                    "title": title,
+                    "filename": res.get("filename") or f"{title}.mp3",
+                    "download_url": f"/api/download/file/{vid}"
+                }
             else:
                 failed += 1
 
@@ -514,6 +517,8 @@ def download_playlist(
                     _playlist_status[pl_id]["failed"] = failed
                     _playlist_status[pl_id]["percent"] = pct
                     _playlist_status[pl_id]["last_track"] = title
+                    if finished_item:
+                        _playlist_status[pl_id].setdefault("finished_tracks", []).append(finished_item)
 
             if progress_callback:
                 progress_callback({

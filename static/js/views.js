@@ -7,6 +7,27 @@ class ViewsManager {
     this.currentOnlineTab = 'search';
     this.lastOnlineQuery = '';
     this.lastOnlineResults = null;
+    this.pushedBrowserDownloads = new Set();
+    this.currentDownloadFilter = 'all';
+    this.downloadSearchQuery = '';
+    this.selectedDownloadAlbum = null;
+  }
+
+  triggerBrowserFileDownload(url, filename) {
+    if (!url) return;
+    try {
+      const a = document.createElement('a');
+      a.href = url;
+      if (filename) a.download = filename;
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => {
+        if (a.parentNode) a.parentNode.removeChild(a);
+      }, 1000);
+    } catch (err) {
+      console.error('Failed to trigger browser download push:', err);
+    }
   }
 
   getActiveDownloadTasks() {
@@ -433,13 +454,11 @@ class ViewsManager {
     const container = document.getElementById('content-area');
     if (!container) return;
 
-    container.innerHTML = '<div class="empty-state"><div class="loader"></div><span>Exploring folder structure...</span></div>';
+    this.folderCache = this.folderCache || {};
 
-    try {
-      const data = await window.api.getFolders(dirPath);
-      
+    const renderFolderData = (data) => {
       // Calculate tracks in current directory with normalized path separator checks
-      const allTracks = Object.values(window.library.tracks);
+      const allTracks = Object.values(window.library.tracks || {});
       const normalizePath = (p) => {
         if (!p) return '';
         return p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
@@ -575,14 +594,8 @@ class ViewsManager {
 
         row.addEventListener('contextmenu', (e) => {
           e.preventDefault();
-          const playCallback = () => {
-            if (window.playlists && window.player) {
-              window.playlists.setQueue(files, index);
-              window.player.playTrack(row.dataset.id, true);
-            }
-          };
           if (window.contextMenu) {
-            window.contextMenu.showForTrack(e.clientX, e.clientY, row.dataset.id, playCallback);
+            window.contextMenu.showForTrack(e.clientX, e.clientY, row.dataset.id);
           }
         });
       });
@@ -597,8 +610,25 @@ class ViewsManager {
           }
         });
       }
+    };
+
+    // Render immediately from cache if available (INSTANT, no spinner flicker)
+    if (this.folderCache[dirPath]) {
+      renderFolderData(this.folderCache[dirPath]);
+    } else {
+      if (!container.querySelector('.folders-view-container')) {
+        container.innerHTML = '<div class="empty-state"><div class="loader"></div><span>Exploring folder structure...</span></div>';
+      }
+    }
+
+    try {
+      const data = await window.api.getFolders(dirPath);
+      this.folderCache[dirPath] = data;
+      renderFolderData(data);
     } catch (err) {
-      container.innerHTML = `<div class="empty-state"><h3>Failed to Load Directory</h3><p>${err.message || err}</p></div>`;
+      if (!this.folderCache[dirPath]) {
+        container.innerHTML = `<div class="empty-state"><h3>Failed to Load Directory</h3><p>${err.message || err}</p></div>`;
+      }
     }
   }
 
@@ -731,11 +761,11 @@ class ViewsManager {
     if (tblBody) {
       // Direct render (no virtualization needed for typically shorter user playlists, but stays fast)
       plTracks.forEach((track, index) => {
+        const isCurrent = window.player && window.player.currentTrack && String(window.player.currentTrack.id) === String(track.id);
         const row = document.createElement('div');
-        row.className = 'song-row';
+        row.className = `song-row ${isCurrent ? 'active-playing' : ''}`;
         row.dataset.id = track.id;
         row.setAttribute('draggable', 'true');
-        row.style.gridTemplateColumns = '48px minmax(200px, 2fr) minmax(120px, 1fr) minmax(120px, 1fr) 80px';
         row.style.position = 'relative';
         
         row.innerHTML = `
@@ -800,6 +830,12 @@ class ViewsManager {
       });
 
       if (window.lucide) window.lucide.createIcons({ container: tblBody });
+
+      if (window.player && window.player.currentTrack) {
+        requestAnimationFrame(() => {
+          window.player.syncPlayingRowToCurrentView(window.player.currentTrack.id);
+        });
+      }
     }
   }
 
@@ -881,7 +917,11 @@ class ViewsManager {
         return;
       }
 
-      nextUpTracks.forEach((track, offsetIndex) => {
+      const totalRemaining = nextUpTracks.length;
+      const initialDisplayCount = Math.min(60, totalRemaining);
+      const displayTracks = nextUpTracks.slice(0, initialDisplayCount);
+
+      const renderTrackRow = (track, offsetIndex) => {
         const queuePositionIndex = currentIdx + 1 + offsetIndex;
         const row = document.createElement('div');
         row.className = 'song-row';
@@ -909,7 +949,34 @@ class ViewsManager {
         });
 
         nextList.appendChild(row);
-      });
+      };
+
+      displayTracks.forEach(renderTrackRow);
+
+      if (totalRemaining > initialDisplayCount) {
+        const moreContainer = document.createElement('div');
+        moreContainer.style.padding = '14px 8px';
+        moreContainer.style.textAlign = 'center';
+        moreContainer.innerHTML = `
+          <button id="btn-queue-load-more" style="background: var(--bg-surface-3); color: var(--text-secondary); border: 1px solid var(--border); padding: 8px 18px; border-radius: 20px; font-size: 0.8rem; cursor: pointer;">
+            + Show all ${totalRemaining - initialDisplayCount} more songs in queue
+          </button>
+        `;
+        nextList.appendChild(moreContainer);
+
+        const btnMore = moreContainer.querySelector('#btn-queue-load-more');
+        if (btnMore) {
+          btnMore.addEventListener('click', () => {
+            moreContainer.remove();
+            nextUpTracks.slice(initialDisplayCount).forEach((t, i) => {
+              renderTrackRow(t, initialDisplayCount + i);
+            });
+            if (window.lucide) {
+              window.lucide.createIcons({ container: nextList });
+            }
+          });
+        }
+      }
 
       if (window.lucide) {
         window.lucide.createIcons({ container: nextList });
@@ -1010,24 +1077,6 @@ class ViewsManager {
         <button id="btn-trigger-online-search" class="btn-primary" style="padding: 8px 22px; font-weight: 600; display: flex; align-items: center; gap: 6px; border-radius: 20px; flex-shrink: 0;">Search</button>
       </div>
 
-      <!-- Collapsible Multi-Download Progress Drawer with Show / Hide Toggle -->
-      <div id="online-downloads-bar" style="${hasActiveTasks ? 'display: flex;' : 'display: none;'} background: rgba(124, 106, 247, 0.08); border: 1px solid rgba(124, 106, 247, 0.25); border-radius: 12px; padding: 12px 16px; flex-direction: column; gap: 10px;">
-        <div style="display: flex; justify-content: space-between; align-items: center;">
-          <div style="display: flex; align-items: center; gap: 8px; font-size: 0.85rem; color: var(--accent); font-weight: 600;">
-            <i data-lucide="download" style="width: 16px; height: 16px;"></i>
-            <span id="download-progress-title">Downloads in Progress</span>
-          </div>
-          <div style="display: flex; gap: 8px; align-items: center;">
-            <button id="btn-toggle-dl-drawer" class="btn-filter-toggle" style="border-radius: 14px; padding: 4px 12px; font-size: 0.78rem; font-weight: 600; cursor: pointer;">
-              ${this.showDownloadsDrawer ? 'Hide Details' : 'Show Details'}
-            </button>
-          </div>
-        </div>
-        <div id="download-drawer-items" style="${this.showDownloadsDrawer ? 'display: flex;' : 'display: none;'} flex-direction: column; gap: 8px;">
-          <!-- Dynamically filled by updateDownloadsDrawerUI() -->
-        </div>
-      </div>
-
       <div id="online-results-container"></div>
     `;
 
@@ -1125,17 +1174,23 @@ class ViewsManager {
     const tabContent = document.getElementById('online-tab-content');
     if (!tabContent) return;
 
-    tabContent.innerHTML = `
-      <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 60px 20px; gap: 14px;">
-        <div class="loader"></div>
-        <span style="font-size: 0.9rem; color: var(--text-secondary); font-weight: 500;">Loading Safe Folder downloads...</span>
-      </div>
-    `;
+    this.currentDownloadFilter = this.currentDownloadFilter || 'all';
+    this.downloadSearchQuery = this.downloadSearchQuery || '';
+
+    if (!this.cachedDownloads) {
+      tabContent.innerHTML = `
+        <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 60px 20px; gap: 14px;">
+          <div class="loader"></div>
+          <span style="font-size: 0.9rem; color: var(--text-secondary); font-weight: 500;">Loading Safe Folder downloads...</span>
+        </div>
+      `;
+    }
 
     try {
       const data = await window.api.getDownloads();
       const downloads = data.downloads || [];
       this.cachedDownloads = downloads;
+      this.updateSidebarDownloads();
 
       const activeTasks = this.getActiveDownloadTasks();
 
@@ -1153,7 +1208,7 @@ class ViewsManager {
               <i data-lucide="download" style="width: 28px; height: 28px; color: var(--accent);"></i>
             </div>
             <h3 style="color: var(--text-primary); font-size: 1.2rem; font-weight: 700;">No Safe Folder Downloads Yet</h3>
-            <p style="font-size: 0.88rem; max-width: 460px; line-height: 1.6; color: var(--text-secondary);">When you download any song from YouTube, it is saved securely into your Safe Folder (<code style="color:var(--accent);">${data.folder || '~/Music/AquaMusic'}</code>) and ready for offline listening.</p>
+            <p style="font-size: 0.88rem; max-width: 460px; line-height: 1.6; color: var(--text-secondary);">When you download any song or playlist from YouTube, it is saved securely into your Safe Folder (<code style="color:var(--accent);">${data.folder || '~/Music/AquaMusic'}</code>) and ready for offline listening.</p>
             <button class="btn-primary" onclick="window.views.currentOnlineTab='search'; window.views.renderOnlineView();" style="margin-top: 10px; border-radius: 20px; padding: 8px 22px;">Search Songs to Download</button>
           </div>
         `;
@@ -1165,11 +1220,51 @@ class ViewsManager {
       window.onlineTracks = window.onlineTracks || {};
       downloads.forEach(t => { window.onlineTracks[t.id] = t; });
 
-      const gridColumns = '48px minmax(220px, 3fr) minmax(140px, 2fr) minmax(120px, 1.5fr) 80px 90px 120px';
+      // Group tracks into playlists/albums
+      const albumGroups = {};
+      downloads.forEach(t => {
+        if (t.is_playlist_track && t.playlist_folder) {
+          if (!albumGroups[t.playlist_folder]) {
+            albumGroups[t.playlist_folder] = [];
+          }
+          albumGroups[t.playlist_folder].push(t);
+        }
+      });
+      const albumNames = Object.keys(albumGroups).sort();
+      const singlesTracks = downloads.filter(t => !t.is_playlist_track);
+
+      // Determine tracks to display based on tab filter & search
+      let displayedTracks = [];
+      let isAlbumGridView = false;
+
+      if (this.currentDownloadFilter === 'playlists') {
+        if (this.selectedDownloadAlbum && albumGroups[this.selectedDownloadAlbum]) {
+          displayedTracks = albumGroups[this.selectedDownloadAlbum];
+        } else {
+          isAlbumGridView = true;
+        }
+      } else if (this.currentDownloadFilter === 'singles') {
+        displayedTracks = singlesTracks;
+      } else {
+        displayedTracks = downloads;
+      }
+
+      // Apply search filter if query is present
+      const query = (this.downloadSearchQuery || '').trim().toLowerCase();
+      if (query && !isAlbumGridView) {
+        displayedTracks = displayedTracks.filter(t => {
+          const titleMatch = (t.title || '').toLowerCase().includes(query);
+          const artistMatch = (t.artist || '').toLowerCase().includes(query);
+          const albumMatch = (t.album || '').toLowerCase().includes(query);
+          return titleMatch || artistMatch || albumMatch;
+        });
+      }
+
+      const gridColumns = '48px minmax(220px, 3fr) minmax(140px, 2fr) minmax(120px, 1.5fr) 80px 90px 130px';
       const currentPlayingId = window.player?.currentTrack?.id;
 
-      // In-progress downloads displayed at top of table (faded with progress underneath)
-      const inProgressHtml = activeTasks.map(task => {
+      // In-progress downloads displayed at top of table (only in All or Singles views)
+      const inProgressHtml = (!this.selectedDownloadAlbum && this.currentDownloadFilter !== 'playlists') ? activeTasks.map(task => {
         return `
           <div class="song-row downloaded-song-row downloading-faded-row" 
                data-id="${task.id}" 
@@ -1196,10 +1291,12 @@ class ViewsManager {
             </div>
           </div>
         `;
-      }).join('');
+      }).join('') : '';
 
-      const itemsHtml = downloads.map((track, idx) => {
+      // Items HTML for song table
+      const itemsHtml = displayedTracks.map((track, idx) => {
         const isCurrent = currentPlayingId && String(currentPlayingId) === String(track.id);
+        const folderBadge = track.is_playlist_track ? `<span class="badge" style="background: rgba(var(--accent-rgb, 56, 189, 248), 0.15); color: var(--accent); font-size: 0.72rem; padding: 2px 7px; border-radius: 6px; margin-left: 6px; font-weight: 600;">📁 ${track.playlist_folder}</span>` : '';
         return `
           <div class="song-row downloaded-song-row ${isCurrent ? 'active-playing' : ''}" 
                data-id="${track.id}" 
@@ -1212,7 +1309,10 @@ class ViewsManager {
                 <i data-lucide="${isCurrent && window.player?.isPlaying ? 'pause' : 'play'}"></i>
               </div>
             </div>
-            <div class="song-title-cell" title="${track.title}">${track.title}</div>
+            <div class="song-title-cell" title="${track.title}">
+              <span style="font-weight: 600;">${track.title}</span>
+              ${folderBadge}
+            </div>
             <div class="song-text-cell" title="${track.artist}">${track.artist}</div>
             <div class="song-text-cell" title="${track.album || 'Downloads'}">${track.album || 'Downloads'}</div>
             <div class="song-text-cell">${track.duration_fmt || '0:00'}</div>
@@ -1235,46 +1335,285 @@ class ViewsManager {
         `;
       }).join('');
 
-      const combinedTracksHtml = inProgressHtml + itemsHtml;
+      let contentBodyHtml = '';
+
+      if (isAlbumGridView) {
+        let filteredAlbums = albumNames;
+        if (query) {
+          filteredAlbums = filteredAlbums.filter(name => name.toLowerCase().includes(query));
+        }
+
+        if (filteredAlbums.length === 0) {
+          contentBodyHtml = `
+            <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 60px 20px; text-align: center; color: var(--text-muted); gap: 12px; background: var(--bg-surface-1); border-radius: 12px; border: 1px solid var(--border);">
+              <i data-lucide="folder-x" style="width: 42px; height: 42px; color: var(--text-secondary); opacity: 0.7;"></i>
+              <h4 style="color: var(--text-primary); font-size: 1.05rem; margin: 0;">No Downloaded Playlists or Albums</h4>
+              <p style="font-size: 0.85rem; max-width: 440px; color: var(--text-secondary); line-height: 1.5; margin: 0;">When you download complete playlists from the YouTube Search tab, they will be organized into standalone albums here.</p>
+              <button class="btn-primary" onclick="window.views.currentOnlineTab='search'; window.views.renderOnlineView();" style="border-radius: 20px; padding: 7px 20px; font-size: 0.85rem; margin-top: 6px;">Search Playlists</button>
+            </div>
+          `;
+        } else {
+          const cardsHtml = filteredAlbums.map(name => {
+            const tracks = albumGroups[name];
+            const coverTrack = tracks[0] || {};
+            const totalBytesAlbum = tracks.reduce((sum, t) => sum + (t.file_size || 0), 0);
+            const sizeFmt = totalBytesAlbum >= 1024 * 1024 ? `${(totalBytesAlbum / (1024 * 1024)).toFixed(1)} MB` : `${Math.round(totalBytesAlbum / 1024)} KB`;
+            return `
+              <div class="album-card dl-album-card" data-album="${encodeURIComponent(name)}" style="position: relative;">
+                <div style="position: relative; overflow: hidden; border-radius: var(--border-radius);">
+                  <img class="album-card-art" src="/api/art/${coverTrack.id}" onerror="this.src='/static/icons/default-art.svg'" alt="${name}" loading="lazy">
+                  <div class="dl-album-play-overlay" data-album="${encodeURIComponent(name)}" style="position: absolute; inset: 0; background: rgba(0,0,0,0.45); display: flex; align-items: center; justify-content: center; opacity: 0; transition: opacity 0.2s ease; cursor: pointer;">
+                    <div style="width: 44px; height: 44px; border-radius: 50%; background: var(--accent); color: var(--bg-base); display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 12px rgba(0,0,0,0.3);">
+                      <i data-lucide="play" style="width: 22px; height: 22px; margin-left: 2px;"></i>
+                    </div>
+                  </div>
+                </div>
+                <div class="album-card-info" style="padding-top: 4px;">
+                  <div class="album-card-title" title="${name}">${name}</div>
+                  <div class="album-card-artist">${tracks.length} tracks • ${sizeFmt}</div>
+                </div>
+              </div>
+            `;
+          }).join('');
+
+          contentBodyHtml = `
+            <div class="albums-grid-view" style="padding: 16px 0;">
+              ${cardsHtml}
+            </div>
+          `;
+        }
+      } else {
+        if (displayedTracks.length === 0 && activeTasks.length === 0) {
+          contentBodyHtml = `
+            <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 60px 20px; text-align: center; color: var(--text-muted); gap: 12px; background: var(--bg-surface-1); border-radius: 12px; border: 1px solid var(--border);">
+              <i data-lucide="music" style="width: 38px; height: 38px; color: var(--text-secondary); opacity: 0.7;"></i>
+              <h4 style="color: var(--text-primary); font-size: 1.05rem; margin: 0;">No tracks found matching your filter</h4>
+              <p style="font-size: 0.85rem; color: var(--text-secondary); margin: 0;">Try clearing your search query or switching filters.</p>
+            </div>
+          `;
+        } else {
+          contentBodyHtml = `
+            <div class="song-table-container" style="background: var(--bg-surface-1); border-radius: 12px; border: 1px solid var(--border); overflow: hidden;">
+              <div class="song-table-header" style="grid-template-columns: ${gridColumns}; padding: 10px 14px; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 1px; color: var(--text-muted); border-bottom: 1px solid var(--border);">
+                <div>#</div>
+                <div>Title</div>
+                <div>Artist</div>
+                <div>Album</div>
+                <div>Duration</div>
+                <div>Size</div>
+                <div style="text-align: right;">Actions</div>
+              </div>
+              <div id="downloaded-tracks-list">${inProgressHtml + itemsHtml}</div>
+            </div>
+          `;
+        }
+      }
+
+      // Breadcrumb subheader for selected album view
+      const albumSubHeaderHtml = (this.currentDownloadFilter === 'playlists' && this.selectedDownloadAlbum) ? `
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; padding: 8px 12px; background: var(--bg-surface-2); border-radius: 10px; border: 1px solid var(--border);">
+          <div style="display: flex; align-items: center; gap: 10px;">
+            <button id="btn-dl-back-albums" class="btn-filter-toggle" style="border-radius: 20px; padding: 6px 14px; font-size: 0.82rem; display: flex; align-items: center; gap: 6px; cursor: pointer;">
+              <i data-lucide="arrow-left" style="width: 14px; height: 14px;"></i> Back to Albums
+            </button>
+            <span style="font-weight: 700; color: var(--text-primary); font-size: 1rem;">📁 ${this.selectedDownloadAlbum}</span>
+            <span style="color: var(--text-secondary); font-size: 0.82rem;">(${displayedTracks.length} tracks)</span>
+          </div>
+          <button id="btn-dl-play-album-now" class="btn-primary" style="border-radius: 20px; padding: 6px 16px; font-size: 0.82rem; display: flex; align-items: center; gap: 6px; cursor: pointer;">
+            <i data-lucide="play" style="width: 14px; height: 14px;"></i> Play Album
+          </button>
+        </div>
+      ` : '';
 
       tabContent.innerHTML = `
-        <div class="library-header-actions playlist-sticky-header" style="display:flex; flex-direction:row; align-items:center; gap:20px; text-align:left; padding: 18px 20px; background: var(--bg-surface-2); border: 1px solid var(--border); border-radius: 14px; flex-wrap: wrap;">
-          <div style="width: 52px; height: 52px; border-radius: 10px; overflow: hidden; background: var(--bg-surface-3); display: flex; align-items: center; justify-content: center; flex-shrink: 0; box-shadow: 0 4px 12px rgba(0,0,0,0.2);">
-            <i data-lucide="hard-drive" style="color: var(--accent); width: 26px; height: 26px;"></i>
+        <div class="library-header-actions playlist-sticky-header" style="display: flex; flex-direction: column; gap: 16px; text-align: left; padding: 20px 22px; background: var(--bg-surface-2); border: 1px solid var(--border); border-radius: 16px; box-shadow: 0 4px 20px rgba(0,0,0,0.15); margin-bottom: 16px;">
+          <!-- Top Row: Icon, Title & Stats, Top Actions -->
+          <div style="display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;">
+            <div style="display: flex; align-items: center; gap: 16px;">
+              <div style="width: 54px; height: 54px; border-radius: 12px; background: linear-gradient(135deg, var(--bg-surface-3), var(--bg-surface-1)); border: 1px solid var(--border); display: flex; align-items: center; justify-content: center; flex-shrink: 0; box-shadow: 0 6px 16px rgba(0,0,0,0.25);">
+                <i data-lucide="hard-drive" style="color: var(--accent); width: 28px; height: 28px;"></i>
+              </div>
+              <div>
+                <h2 style="font-size: 1.35rem; font-weight: 800; color: var(--text-primary); margin: 0; letter-spacing: -0.3px;">Safe Folder Downloads</h2>
+                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px;">
+                  <span style="background: rgba(var(--accent-rgb, 56, 189, 248), 0.12); color: var(--accent); font-size: 0.76rem; font-weight: 700; padding: 3px 10px; border-radius: 20px; border: 1px solid rgba(var(--accent-rgb, 56, 189, 248), 0.25);">
+                    ${downloads.length} Tracks
+                  </span>
+                  <span style="background: var(--bg-surface-3); color: var(--text-secondary); font-size: 0.76rem; font-weight: 600; padding: 3px 10px; border-radius: 20px; border: 1px solid var(--border);">
+                    💾 ${data.total_size_fmt || '0 MB'}
+                  </span>
+                  <span style="background: var(--bg-surface-3); color: var(--text-secondary); font-size: 0.76rem; font-weight: 600; padding: 3px 10px; border-radius: 20px; border: 1px solid var(--border);">
+                    📁 ${albumNames.length} Albums & Playlists
+                  </span>
+                  <span style="background: var(--bg-surface-3); color: var(--text-secondary); font-size: 0.76rem; font-weight: 600; padding: 3px 10px; border-radius: 20px; border: 1px solid var(--border);">
+                    🎵 ${singlesTracks.length} Singles
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+              <button id="btn-dl-play-all" style="background: var(--text-primary); color: var(--bg-base); border: none; padding: 9px 20px; border-radius: 24px; font-weight: 700; cursor: pointer; display: flex; align-items: center; gap: 6px; box-shadow: 0 4px 12px rgba(0,0,0,0.2); transition: transform 0.15s ease;">
+                <i data-lucide="play" style="width: 15px; height: 15px; fill: currentColor;"></i> Play All
+              </button>
+              <button id="btn-dl-shuffle-all" class="btn-filter-toggle" style="border-radius: 24px; padding: 8px 18px; font-weight: 600; display: flex; align-items: center; gap: 6px; cursor: pointer;">
+                <i data-lucide="shuffle" style="width: 14px; height: 14px;"></i> Shuffle All
+              </button>
+              <button id="btn-dl-open-folder" class="btn-filter-toggle" style="border-radius: 24px; padding: 8px 16px; font-weight: 600; display: flex; align-items: center; gap: 6px; cursor: pointer;">
+                <i data-lucide="folder-open" style="width: 14px; height: 14px;"></i> Open Folder
+              </button>
+              <button id="btn-dl-refresh" class="btn-filter-toggle" title="Refresh Downloads" style="border-radius: 50%; width: 38px; height: 38px; padding: 0; display: flex; align-items: center; justify-content: center; cursor: pointer;">
+                <i data-lucide="rotate-cw" style="width: 15px; height: 15px;"></i>
+              </button>
+            </div>
           </div>
-          <div style="flex: 1; min-width: 180px;">
-            <h2 style="font-size: 1.3rem; font-weight: 700; color: var(--text-primary); margin: 0;">Safe Folder Downloads</h2>
-            <p style="color: var(--text-secondary); font-size: 0.82rem; margin-top: 4px;">${downloads.length} offline track${downloads.length !== 1 ? 's' : ''}${activeTasks.length > 0 ? ` • ${activeTasks.length} downloading` : ''} • ${data.total_size_fmt || '0 MB'} • <span style="font-family: monospace; font-size: 0.78rem;">${data.folder || ''}</span></p>
-          </div>
-          <div style="display: flex; gap: 10px; align-items: center;">
-            <button id="btn-dl-play-all" style="background: var(--text-primary); color: var(--bg-base); border: none; padding: 10px 22px; border-radius: 24px; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 6px;"><i data-lucide="play" style="width:15px; height:15px;"></i> Play All</button>
-            <button id="btn-dl-open-folder" class="btn-filter-toggle" style="border-radius: 24px; padding: 8px 18px; font-weight: 600; display: flex; align-items: center; gap: 6px;"><i data-lucide="folder-open" style="width:14px; height:14px;"></i> Open Folder</button>
+
+          <!-- Bottom Row: Filter Navigation and Instant Search Bar -->
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; padding-top: 12px; border-top: 1px solid var(--border);">
+            <!-- Filter Pills -->
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <button class="btn-filter-toggle ${this.currentDownloadFilter === 'all' ? 'active' : ''}" id="dl-filter-all" style="border-radius: 20px; padding: 6px 14px; font-size: 0.82rem; font-weight: 600; cursor: pointer;">
+                All Downloads (${downloads.length})
+              </button>
+              <button class="btn-filter-toggle ${this.currentDownloadFilter === 'playlists' ? 'active' : ''}" id="dl-filter-playlists" style="border-radius: 20px; padding: 6px 14px; font-size: 0.82rem; font-weight: 600; cursor: pointer;">
+                Playlists & Albums (${albumNames.length})
+              </button>
+              <button class="btn-filter-toggle ${this.currentDownloadFilter === 'singles' ? 'active' : ''}" id="dl-filter-singles" style="border-radius: 20px; padding: 6px 14px; font-size: 0.82rem; font-weight: 600; cursor: pointer;">
+                Singles (${singlesTracks.length})
+              </button>
+            </div>
+
+            <!-- Instant Search Input -->
+            <div style="position: relative; display: flex; align-items: center; min-width: 240px; flex: 1; max-width: 380px;">
+              <i data-lucide="search" style="position: absolute; left: 12px; width: 14px; height: 14px; color: var(--text-muted); pointer-events: none;"></i>
+              <input type="text" id="dl-search-input" placeholder="Search title, artist, album..." value="${this.downloadSearchQuery || ''}" style="width: 100%; padding: 7px 32px 7px 34px; background: var(--bg-surface-1); border: 1px solid var(--border); border-radius: 20px; color: var(--text-primary); font-size: 0.82rem; outline: none; transition: border-color 0.2s ease;">
+              ${this.downloadSearchQuery ? `<i data-lucide="x" id="btn-dl-clear-search" style="position: absolute; right: 12px; width: 14px; height: 14px; color: var(--text-muted); cursor: pointer;"></i>` : ''}
+            </div>
           </div>
         </div>
 
-        <div class="song-table-container" style="background: var(--bg-surface-1); border-radius: 12px; border: 1px solid var(--border); overflow: hidden;">
-          <div class="song-table-header" style="grid-template-columns: ${gridColumns}; padding: 10px 14px; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 1px; color: var(--text-muted); border-bottom: 1px solid var(--border);">
-            <div>#</div>
-            <div>Title</div>
-            <div>Artist</div>
-            <div>Album</div>
-            <div>Duration</div>
-            <div>Size</div>
-            <div style="text-align: right;">Actions</div>
-          </div>
-          <div id="downloaded-tracks-list">${combinedTracksHtml}</div>
-        </div>
+        ${albumSubHeaderHtml}
+        ${contentBodyHtml}
       `;
 
       if (window.lucide) window.lucide.createIcons({ container: tabContent });
 
+      // Search input event
+      const searchInput = document.getElementById('dl-search-input');
+      if (searchInput) {
+        searchInput.addEventListener('input', (e) => {
+          this.downloadSearchQuery = e.target.value;
+          this.renderOnlineDownloads();
+        });
+      }
+
+      const clearSearchBtn = document.getElementById('btn-dl-clear-search');
+      if (clearSearchBtn) {
+        clearSearchBtn.addEventListener('click', () => {
+          this.downloadSearchQuery = '';
+          this.renderOnlineDownloads();
+        });
+      }
+
+      // Filter tabs events
+      const filterAll = document.getElementById('dl-filter-all');
+      if (filterAll) {
+        filterAll.addEventListener('click', () => {
+          this.currentDownloadFilter = 'all';
+          this.selectedDownloadAlbum = null;
+          this.renderOnlineDownloads();
+        });
+      }
+
+      const filterPlaylists = document.getElementById('dl-filter-playlists');
+      if (filterPlaylists) {
+        filterPlaylists.addEventListener('click', () => {
+          this.currentDownloadFilter = 'playlists';
+          this.selectedDownloadAlbum = null;
+          this.renderOnlineDownloads();
+        });
+      }
+
+      const filterSingles = document.getElementById('dl-filter-singles');
+      if (filterSingles) {
+        filterSingles.addEventListener('click', () => {
+          this.currentDownloadFilter = 'singles';
+          this.selectedDownloadAlbum = null;
+          this.renderOnlineDownloads();
+        });
+      }
+
+      // Album back button
+      const backAlbumsBtn = document.getElementById('btn-dl-back-albums');
+      if (backAlbumsBtn) {
+        backAlbumsBtn.addEventListener('click', () => {
+          this.selectedDownloadAlbum = null;
+          this.renderOnlineDownloads();
+        });
+      }
+
+      // Play album now button
+      const playAlbumNowBtn = document.getElementById('btn-dl-play-album-now');
+      if (playAlbumNowBtn && displayedTracks.length > 0) {
+        playAlbumNowBtn.addEventListener('click', () => {
+          if (window.playlists && window.player) {
+            window.playlists.setQueue(displayedTracks, 0);
+            window.player.playTrack(displayedTracks[0], true);
+          }
+        });
+      }
+
+      // Album cards clicks & hover overlay
+      const albumCards = tabContent.querySelectorAll('.dl-album-card');
+      albumCards.forEach(card => {
+        const albumName = decodeURIComponent(card.dataset.album || '');
+        const overlay = card.querySelector('.dl-album-play-overlay');
+
+        card.addEventListener('mouseenter', () => {
+          if (overlay) overlay.style.opacity = '1';
+        });
+        card.addEventListener('mouseleave', () => {
+          if (overlay) overlay.style.opacity = '0';
+        });
+
+        // Click on play button inside overlay plays album directly
+        if (overlay) {
+          overlay.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const tracks = albumGroups[albumName];
+            if (tracks && tracks.length > 0 && window.playlists && window.player) {
+              window.playlists.setQueue(tracks, 0);
+              window.player.playTrack(tracks[0], true);
+            }
+          });
+        }
+
+        // Click card body drills into album track list
+        card.addEventListener('click', () => {
+          this.selectedDownloadAlbum = albumName;
+          this.renderOnlineDownloads();
+        });
+      });
+
       // Play all downloads
       const btnPlayAll = document.getElementById('btn-dl-play-all');
-      if (btnPlayAll && downloads.length > 0) {
+      if (btnPlayAll && displayedTracks.length > 0) {
         btnPlayAll.addEventListener('click', () => {
           if (window.playlists && window.player) {
-            window.playlists.setQueue(downloads, 0);
-            window.player.playTrack(downloads[0], true);
+            window.playlists.setQueue(displayedTracks, 0);
+            window.player.playTrack(displayedTracks[0], true);
+          }
+        });
+      }
+
+      // Shuffle all downloads
+      const btnShuffleAll = document.getElementById('btn-dl-shuffle-all');
+      if (btnShuffleAll && displayedTracks.length > 0) {
+        btnShuffleAll.addEventListener('click', () => {
+          if (window.playlists && window.player) {
+            const shuffled = [...displayedTracks].sort(() => Math.random() - 0.5);
+            window.playlists.setQueue(shuffled, 0);
+            window.player.playTrack(shuffled[0], true);
           }
         });
       }
@@ -1288,16 +1627,25 @@ class ViewsManager {
         });
       }
 
-      // Event listeners for each downloaded track row
+      // Refresh button
+      const btnRefresh = document.getElementById('btn-dl-refresh');
+      if (btnRefresh) {
+        btnRefresh.addEventListener('click', () => {
+          this.renderOnlineDownloads();
+        });
+      }
+
+      // Event listeners for track rows
       const rows = tabContent.querySelectorAll('.downloaded-song-row');
       rows.forEach(row => {
-        const idx = parseInt(row.dataset.idx, 10);
-        const track = downloads[idx];
+        const trackId = row.dataset.id;
+        const track = window.onlineTracks[trackId];
         if (!track) return;
 
         const playTrackNow = () => {
           if (window.playlists && window.player) {
-            window.playlists.setQueue(downloads, idx);
+            const trackIdx = displayedTracks.findIndex(t => t.id === track.id);
+            window.playlists.setQueue(displayedTracks, trackIdx >= 0 ? trackIdx : 0);
             window.player.playTrack(track, true);
           }
         };
@@ -1312,7 +1660,7 @@ class ViewsManager {
           row.style.opacity = '1';
         });
 
-        // Click to play
+        // Click row to play
         row.addEventListener('click', (e) => {
           if (e.target.closest('button')) return;
           playTrackNow();
@@ -1400,7 +1748,715 @@ class ViewsManager {
       if (window.lucide) window.lucide.createIcons({ container: tabContent });
     }
   }
- 
+
+  /* ----------------------------------------------------
+     SIDEBAR DOWNLOADS POPULATION (Albums & Playlists)
+     ---------------------------------------------------- */
+  async updateSidebarDownloads() {
+    const container = document.getElementById('sidebar-downloaded-collections');
+    const badge = document.getElementById('sidebar-downloads-badge');
+    if (!container) return;
+
+    try {
+      if (!this.cachedDownloads || this.cachedDownloads.length === 0) {
+        const res = await window.api.getDownloads();
+        this.cachedDownloads = res.downloads || [];
+      }
+      const downloads = this.cachedDownloads || [];
+
+      // Downloadeds count strictly reflects singles downloaded one-by-one
+      const singles = downloads.filter(t => !t.is_playlist_track);
+      if (badge) {
+        badge.textContent = singles.length;
+        badge.style.display = singles.length > 0 ? 'inline-block' : 'none';
+      }
+
+      // Group tracks into playlists/albums
+      const albumGroups = {};
+      downloads.forEach(t => {
+        if (t.is_playlist_track && t.playlist_folder) {
+          if (!albumGroups[t.playlist_folder]) {
+            albumGroups[t.playlist_folder] = [];
+          }
+          albumGroups[t.playlist_folder].push(t);
+        }
+      });
+
+      const albumNames = Object.keys(albumGroups).sort();
+      container.innerHTML = '';
+
+      albumNames.forEach(folderName => {
+        const tracks = albumGroups[folderName];
+        const isAlbum = folderName.toLowerCase().startsWith('album');
+        const cleanName = folderName.replace(/^Album\s*-\s*/i, '');
+        
+        const a = document.createElement('a');
+        a.className = 'sidebar-item sidebar-subitem';
+        a.dataset.view = `downloaded-${folderName}`;
+        a.title = `${folderName} (${tracks.length} tracks)`;
+        a.innerHTML = `
+          <i data-lucide="${isAlbum ? 'disc' : 'list-music'}"></i>
+          <span style="flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${cleanName}</span>
+          <span style="font-size:0.7rem; color:var(--text-muted); opacity:0.8;">${tracks.length}</span>
+        `;
+        container.appendChild(a);
+      });
+
+      if (window.lucide) {
+        window.lucide.createIcons({ container: container });
+      }
+
+      const collHeader = document.getElementById('sidebar-collections-header');
+      if (collHeader) {
+        collHeader.style.display = albumNames.length > 0 ? 'flex' : 'none';
+      }
+    } catch (e) {
+      console.warn('updateSidebarDownloads error:', e);
+    }
+  }
+
+  /* ----------------------------------------------------
+     FIRST-CLASS DOWNLOADED MUSIC VIEW (Direct from Sidebar)
+     ---------------------------------------------------- */
+  async renderDownloadsView() {
+    const container = document.getElementById('content-area');
+    if (!container) return;
+
+    this.downloadsSearchQuery = this.downloadsSearchQuery || '';
+
+    // Render immediately (with active download tasks and cached downloads)
+    this.buildDownloadsPageHtml(container, this.cachedDownloads || []);
+
+    try {
+      const res = await window.api.getDownloads();
+      this.cachedDownloads = res.downloads || [];
+      if (window.mainApp?.currentView === 'downloads') {
+        this.buildDownloadsPageHtml(container, this.cachedDownloads, res.folder);
+      }
+      this.updateSidebarDownloads();
+    } catch (err) {
+      if (!this.cachedDownloads || this.cachedDownloads.length === 0) {
+        container.innerHTML = `<div class="empty-state"><h3>Failed to Load Downloadeds</h3><p>${err.message || err}</p></div>`;
+      }
+    }
+  }
+
+  buildDownloadsPageHtml(container, downloads, safeFolder = '') {
+    // Register tracks in memory
+    window.onlineTracks = window.onlineTracks || {};
+    downloads.forEach(t => { window.onlineTracks[t.id] = t; });
+
+    // Downloadeds view strictly displays singles (downloaded one-by-one)
+    const singlesTracks = downloads.filter(t => !t.is_playlist_track);
+
+    let displayedTracks = singlesTracks;
+    const query = (this.downloadsSearchQuery || '').trim().toLowerCase();
+    if (query) {
+      displayedTracks = displayedTracks.filter(t => {
+        const titleMatch = (t.title || '').toLowerCase().includes(query);
+        const artistMatch = (t.artist || '').toLowerCase().includes(query);
+        const albumMatch = (t.album || '').toLowerCase().includes(query);
+        return titleMatch || artistMatch || albumMatch;
+      });
+    }
+
+    // Pick a fresh set of tracks for the mosaic cover (identical to imported playlist)
+    const coverTracks = [...singlesTracks];
+    for (let i = coverTracks.length - 1; i > 0; i--) {
+      const randomIndex = Math.floor(Math.random() * (i + 1));
+      [coverTracks[i], coverTracks[randomIndex]] = [coverTracks[randomIndex], coverTracks[i]];
+    }
+
+    const heroTrack = coverTracks[0];
+    const heroArt = heroTrack ? `/api/art/${heroTrack.id}` : '/static/icons/default-art.svg';
+
+    let collageHtml = `
+      <div class="playlist-hero-collage">
+        <img class="playlist-hero-main" src="${heroArt}" onerror="this.src='/static/icons/default-art.svg'" alt="Downloadeds Cover">
+        <div class="playlist-hero-stack">`;
+
+    for (let i = 1; i < Math.min(4, coverTracks.length); i++) {
+      collageHtml += `<img class="playlist-hero-mini" src="/api/art/${coverTracks[i].id}" onerror="this.src='/static/icons/default-art.svg'" alt="track art" style="z-index: ${4 - i}; transform: translateX(${(i - 1) * -8}px);">`;
+    }
+    collageHtml += `</div></div>`;
+
+    // Check for active in-progress downloads
+    const activeTasks = [];
+    if (this.downloadTasks) {
+      for (const [id, task] of this.downloadTasks.entries()) {
+        if (task && (task.status === 'downloading' || task.status === 'starting' || task.status === 'converting')) {
+          activeTasks.push(task);
+        }
+      }
+    }
+
+    let activeDownloadsHtml = '';
+    if (activeTasks.length > 0) {
+      activeDownloadsHtml = `
+        <div id="dl-page-active-section" style="padding: 16px 20px; margin: 0 24px 16px 24px; background: var(--bg-surface-2); border: 1px solid var(--border); border-radius: 14px;">
+          <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px;">
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <i data-lucide="loader" class="spin" style="width: 16px; height: 16px; color: var(--accent);"></i>
+              <span style="font-size: 0.88rem; font-weight: 700; color: var(--text-primary); text-transform: uppercase; letter-spacing: 0.04em;">Active Downloads (${activeTasks.length})</span>
+            </div>
+            <span style="font-size: 0.78rem; color: var(--text-secondary);">Saving directly to Safe Folder</span>
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 10px;">
+            ${activeTasks.map(t => {
+              const trk = t.track || {};
+              const pct = t.percent || 0;
+              const isConv = t.status === 'converting';
+              return `
+                <div style="display: flex; align-items: center; gap: 14px; padding: 10px 14px; background: var(--bg-surface-3); border-radius: 10px; border: 1px solid var(--border);">
+                  <div style="width: 40px; height: 40px; border-radius: 8px; overflow: hidden; background: var(--bg-base); flex-shrink: 0;">
+                    <img src="${trk.thumbnail || '/static/icons/default-art.svg'}" alt="art" style="width: 100%; height: 100%; object-fit: cover;">
+                  </div>
+                  <div style="flex: 1; min-width: 0;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                      <div style="font-weight: 600; font-size: 0.88rem; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${trk.title || 'Downloading Track'}</div>
+                      <span id="dl-row-pct-${trk.id}" style="font-size: 0.78rem; font-weight: 700; color: var(--accent); margin-left: 12px;">${isConv ? 'Converting...' : pct + '%'}</span>
+                    </div>
+                    <div style="width: 100%; height: 4px; background: rgba(255,255,255,0.1); border-radius: 2px; overflow: hidden; margin-bottom: 4px;">
+                      <div id="dl-row-fill-${trk.id}" style="width: ${pct}%; height: 100%; background: var(--accent); border-radius: 2px; transition: width 0.3s ease;"></div>
+                    </div>
+                    <div id="dl-row-status-${trk.id}" style="font-size: 0.75rem; color: var(--text-muted);">${t.verboseLabel || (isConv ? 'Converting audio to high-quality MP3...' : 'Downloading stream...')}</div>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    container.innerHTML = `
+      <div style="position: absolute; inset: 0; display: flex; flex-direction: column;">
+        <div class="library-header-actions playlist-sticky-header" style="display:flex; flex-direction:row; align-items:center; gap:24px; text-align:left; padding: 24px; flex-shrink: 0;">
+          ${collageHtml}
+          <div style="flex:1;">
+            <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap;">
+              <div>
+                <h2 style="font-size: 1.8rem; font-weight: 800; letter-spacing: -0.02em; margin: 0;">Downloadeds</h2>
+                <p style="color:var(--text-secondary); font-size:0.85rem; margin-top:6px;">Playlist • ${singlesTracks.length} song${singlesTracks.length !== 1 ? 's' : ''}</p>
+              </div>
+
+              <!-- Instant Search Box -->
+              <div style="display: flex; align-items: center; gap: 8px; background: var(--bg-surface-2); border: 1px solid var(--border); border-radius: 20px; padding: 6px 14px; width: 240px;">
+                <i data-lucide="search" style="width: 14px; height: 14px; color: var(--text-muted);"></i>
+                <input type="text" id="dl-page-search" placeholder="Search downloadeds..." value="${this.downloadsSearchQuery || ''}" style="border: none; background: transparent; outline: none; color: var(--text-primary); font-size: 0.85rem; width: 100%;">
+                ${this.downloadsSearchQuery ? `<button id="btn-clear-dl-search" style="background: none; border: none; color: var(--text-muted); cursor: pointer; padding: 0;"><i data-lucide="x" style="width: 13px; height: 13px;"></i></button>` : ''}
+              </div>
+            </div>
+
+            <div style="display:flex; gap:10px; margin-top:16px; align-items:center; flex-wrap: wrap;">
+              <button id="btn-dl-page-play-all" style="background: var(--text-primary); color: var(--bg-base); border: none; padding: 10px 24px; border-radius: 24px; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 6px;"><i data-lucide="play" style="width:16px;height:16px;"></i> Play</button>
+              <button id="btn-dl-page-shuffle-all" style="background: transparent; color: var(--text-primary); border: 1px solid var(--border-strong); padding: 10px 24px; border-radius: 24px; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 6px;"><i data-lucide="shuffle" style="width:16px;height:16px;"></i> Shuffle</button>
+              <button id="btn-dl-page-open-folder" class="btn-filter-toggle" style="border-radius: 20px; padding: 8px 16px; display: flex; align-items: center; gap: 6px;"><i data-lucide="folder-open" style="width: 14px; height: 14px;"></i> Safe Folder</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Scrollable remaining area -->
+        <div style="flex: 1; overflow-y: auto; overflow-x: hidden;">
+          ${activeDownloadsHtml}
+          <div class="song-table-container" style="overflow: visible; padding-bottom: 24px;">
+            <div class="song-table-header" style="grid-template-columns: 48px minmax(200px, 2fr) minmax(140px, 1.5fr) minmax(120px, 1.2fr) 80px 110px; position: sticky; top: 0; z-index: 10;">
+              <div>#</div>
+              <div>Title</div>
+              <div>Artist</div>
+              <div>Album</div>
+              <div>Duration</div>
+              <div style="text-align: right;">Actions</div>
+            </div>
+            <div class="dl-songs-table-body" style="width: 100%;">
+              ${displayedTracks.length === 0 ? `
+                <div style="padding: 60px 20px; text-align: center; color: var(--text-secondary);">
+                  <p style="font-size: 0.95rem;">${singlesTracks.length === 0 ? 'No downloaded songs yet. Search and download tracks from YouTube Stream!' : 'No tracks match your search.'}</p>
+                </div>
+              ` : displayedTracks.map((track, idx) => {
+                const currentPlayingId = window.player?.currentTrack?.id;
+                const isCurrent = currentPlayingId && String(currentPlayingId) === String(track.id);
+                return `
+                  <div class="song-row downloaded-song-row ${isCurrent ? 'active-playing' : ''}" 
+                       data-id="${track.id}" 
+                       data-idx="${idx}" 
+                       draggable="true" 
+                       style="grid-template-columns: 48px minmax(200px, 2fr) minmax(140px, 1.5fr) minmax(120px, 1.2fr) 80px 110px;">
+                    <div class="song-thumbnail-wrapper">
+                      <img class="song-row-art" src="/api/art/${track.id}" onerror="this.src='/static/icons/default-art.svg'" alt="art" loading="lazy">
+                      <div class="song-play-overlay">
+                        <i data-lucide="${isCurrent && window.player?.isPlaying ? 'pause' : 'play'}"></i>
+                      </div>
+                    </div>
+                    <div class="song-title-cell" title="${track.title}">
+                      <span style="font-weight: 600;">${track.title}</span>
+                    </div>
+                    <div class="song-text-cell" title="${track.artist}">${track.artist}</div>
+                    <div class="song-text-cell" title="${track.album || 'Downloads'}">${track.album || 'Downloads'}</div>
+                    <div class="song-text-cell">${track.duration_fmt || '0:00'}</div>
+                    <div class="song-text-cell" style="text-align: right; display: flex; gap: 6px; justify-content: flex-end; align-items: center;">
+                      <button class="btn-dl-add-pl row-context-btn" data-id="${track.id}" title="Add to Playlist" aria-label="Add to Playlist">
+                        <i data-lucide="plus"></i>
+                      </button>
+                      <button class="btn-dl-reveal row-context-btn" data-id="${track.id}" title="Reveal in Folder" aria-label="Reveal File">
+                        <i data-lucide="folder"></i>
+                      </button>
+                      <button class="btn-dl-delete row-context-btn" data-id="${track.id}" title="Delete Download" aria-label="Delete Download" style="color: var(--danger);">
+                        <i data-lucide="trash-2"></i>
+                      </button>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    if (window.lucide) {
+      window.lucide.createIcons({ container: container });
+    }
+
+    // Play All
+    const btnPlayAll = document.getElementById('btn-dl-page-play-all');
+    if (btnPlayAll) {
+      btnPlayAll.addEventListener('click', () => {
+        if (displayedTracks.length > 0 && window.playlists && window.player) {
+          window.playlists.setQueue(displayedTracks, 0);
+          window.player.playTrack(displayedTracks[0].id, true);
+        } else {
+          window.toast?.show("No downloaded songs to play", "warning");
+        }
+      });
+    }
+
+    // Shuffle All (identical shuffle logic as imported playlists)
+    const btnShuffleAll = document.getElementById('btn-dl-page-shuffle-all');
+    if (btnShuffleAll) {
+      btnShuffleAll.addEventListener('click', () => {
+        if (displayedTracks.length > 0 && window.playlists && window.player) {
+          const randomIdx = Math.floor(Math.random() * displayedTracks.length);
+          window.playlists.setQueue(displayedTracks, randomIdx);
+          window.playlists.isShuffled = false;
+          window.playlists.toggleShuffle();
+          const first = window.playlists.activeQueue[0];
+          if (first) window.player.playTrack(first.id, true);
+        } else {
+          window.toast?.show("No downloaded songs to shuffle", "warning");
+        }
+      });
+    }
+
+    // Open Safe Folder
+    const btnOpenFolder = document.getElementById('btn-dl-page-open-folder');
+    if (btnOpenFolder) {
+      btnOpenFolder.addEventListener('click', () => {
+        window.api.openSafeFolder();
+        window.toast?.show("Opening Safe Folder...", "info");
+      });
+    }
+
+    // Search input
+    const searchInput = document.getElementById('dl-page-search');
+    if (searchInput) {
+      searchInput.addEventListener('input', (e) => {
+        this.downloadsSearchQuery = e.target.value;
+        this.buildDownloadsPageHtml(container, downloads, safeFolder);
+      });
+    }
+
+    const clearSearchBtn = document.getElementById('btn-clear-dl-search');
+    if (clearSearchBtn) {
+      clearSearchBtn.addEventListener('click', () => {
+        this.downloadsSearchQuery = '';
+        this.buildDownloadsPageHtml(container, downloads, safeFolder);
+      });
+    }
+
+    // Bind Song Rows
+    container.querySelectorAll('.dl-songs-table-body .song-row').forEach((row, idx) => {
+      row.addEventListener('click', (e) => {
+        if (e.target.closest('button') || e.target.closest('.row-context-btn')) return;
+        if (window.playlists && window.player) {
+          window.playlists.setQueue(displayedTracks, idx);
+          window.player.playTrack(row.dataset.id, true);
+        }
+      });
+
+      const playOverlay = row.querySelector('.song-play-overlay');
+      if (playOverlay) {
+        playOverlay.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (window.playlists && window.player) {
+            window.playlists.setQueue(displayedTracks, idx);
+            window.player.playTrack(row.dataset.id, true);
+          }
+        });
+      }
+
+      // Drag and drop into queue/playlists
+      row.addEventListener('dragstart', (e) => {
+        const tr = displayedTracks[idx];
+        if (tr) {
+          e.dataTransfer.setData('text/plain', tr.id);
+          e.dataTransfer.setData('application/json', JSON.stringify(tr));
+          e.dataTransfer.effectAllowed = 'copyMove';
+        }
+      });
+
+      // Context menu
+      row.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        const tr = displayedTracks[idx];
+        if (window.contextMenu && tr) {
+          window.contextMenu.showForTrack(e.clientX, e.clientY, tr, () => {
+            if (window.playlists && window.player) {
+              window.playlists.setQueue(displayedTracks, idx);
+              window.player.playTrack(tr.id, true);
+            }
+          });
+        }
+      });
+
+      // Add to playlist
+      const addPlBtn = row.querySelector('.btn-dl-add-pl');
+      if (addPlBtn) {
+        addPlBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const tr = displayedTracks[idx];
+          if (window.contextMenu && tr) {
+            const rect = addPlBtn.getBoundingClientRect();
+            window.contextMenu.showForTrack(rect.left, rect.bottom + 4, tr);
+          }
+        });
+      }
+
+      // Reveal
+      const revealBtn = row.querySelector('.btn-dl-reveal');
+      if (revealBtn) {
+        revealBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const tr = displayedTracks[idx];
+          window.api.revealFile(tr.id, tr.path || '');
+          window.toast?.show("Opened directory in file manager", "info");
+        });
+      }
+
+      // Delete
+      const delBtn = row.querySelector('.btn-dl-delete');
+      if (delBtn) {
+        delBtn.addEventListener('click', async (e) => {
+          e.stopPropagation();
+          const tr = displayedTracks[idx];
+          const confirmed = await window.dialog.confirm(
+            `Delete "${tr.title}" from your disk? This file will be permanently removed.`,
+            'Delete Download'
+          );
+          if (confirmed) {
+            try {
+              await window.api.deleteDownload(tr.id);
+              window.toast?.show(`Deleted "${tr.title}"`, "info");
+              if (window.library) await window.library.reload();
+              this.renderDownloadsView();
+            } catch (err) {
+              window.toast?.show(`Delete failed: ${err.message}`, "error");
+            }
+          }
+        });
+      }
+    });
+
+    // Allow dropping tracks from other views into Downloadeds
+    const dlTableContainer = container.querySelector('.song-table-container');
+    if (dlTableContainer) {
+      dlTableContainer.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+      });
+      dlTableContainer.addEventListener('drop', (e) => {
+        e.preventDefault();
+        const trackId = e.dataTransfer.getData('text/plain');
+        if (!trackId) return;
+        const track = (window.library?.tracks && window.library.tracks[trackId]) || (window.onlineTracks && window.onlineTracks[trackId]);
+        if (track) {
+          track.is_downloaded = true;
+          window.onlineTracks = window.onlineTracks || {};
+          window.onlineTracks[track.id] = track;
+          if (!downloads.some(d => String(d.id) === String(track.id))) {
+            downloads.unshift(track);
+            this.cachedDownloads = downloads;
+            this.buildDownloadsPageHtml(container, downloads, safeFolder);
+            this.updateSidebarDownloads();
+            window.toast?.show(`Added "${track.title}" to Downloadeds`, "success");
+          }
+        }
+      });
+    }
+  }
+
+  /* ----------------------------------------------------
+     DOWNLOADED ALBUM / PLAYLIST DEDICATED DETAIL VIEW
+     ---------------------------------------------------- */
+  async renderDownloadedAlbumView(folderName) {
+    const container = document.getElementById('content-area');
+    if (!container) return;
+
+    if (!this.cachedDownloads || this.cachedDownloads.length === 0) {
+      const res = await window.api.getDownloads();
+      this.cachedDownloads = res.downloads || [];
+    }
+
+    const allDownloads = this.cachedDownloads || [];
+    const tracks = allDownloads.filter(t => t.playlist_folder === folderName);
+
+    if (tracks.length === 0) {
+      container.innerHTML = `
+        <div style="padding: 60px 20px; text-align: center;">
+          <h3>Collection "${folderName}" not found</h3>
+          <button class="btn-primary" onclick="window.mainApp.switchView('downloads')" style="margin-top: 14px;">Back to Downloadeds</button>
+        </div>
+      `;
+      return;
+    }
+
+    const sampleTrack = tracks[0];
+    const totalSecs = tracks.reduce((acc, t) => acc + (t.duration || 0), 0);
+    const mins = Math.floor(totalSecs / 60);
+    const secs = Math.floor(totalSecs % 60);
+    const durFormatted = `${mins} min ${secs} sec`;
+    const isAlbum = folderName.toLowerCase().startsWith('album');
+    const cleanTitle = folderName.replace(/^Album\s*-\s*/i, '');
+    const dominantArtist = sampleTrack.artist || 'Various Artists';
+    const artUrl = `/api/art/${sampleTrack.id}`;
+
+    // Highlight corresponding sidebar item
+    document.querySelectorAll('.sidebar-item').forEach(el => {
+      el.classList.toggle('active', el.dataset.view === `downloaded-${folderName}`);
+    });
+
+    // Mosaic hero collage (like imported playlist)
+    const coverTracks = [...tracks];
+    for (let i = coverTracks.length - 1; i > 0; i--) {
+      const randomIndex = Math.floor(Math.random() * (i + 1));
+      [coverTracks[i], coverTracks[randomIndex]] = [coverTracks[randomIndex], coverTracks[i]];
+    }
+
+    let collageHtml = `
+      <div class="playlist-hero-collage">
+        <img class="playlist-hero-main" src="${artUrl}" onerror="this.src='/static/icons/default-art.svg'" alt="${cleanTitle}">
+        <div class="playlist-hero-stack">`;
+
+    for (let i = 1; i < Math.min(4, coverTracks.length); i++) {
+      collageHtml += `<img class="playlist-hero-mini" src="/api/art/${coverTracks[i].id}" onerror="this.src='/static/icons/default-art.svg'" alt="track art" style="z-index: ${4 - i}; transform: translateX(${(i - 1) * -8}px);">`;
+    }
+    collageHtml += `</div></div>`;
+
+    container.innerHTML = `
+      <div style="position: absolute; inset: 0; display: flex; flex-direction: column;">
+        <div class="library-header-actions playlist-sticky-header" style="display:flex; flex-direction:row; align-items:center; gap:24px; text-align:left; padding: 24px; flex-shrink: 0; position: relative;">
+          ${collageHtml}
+
+          <div style="flex: 1; display: flex; flex-direction: column; gap: 6px; min-width: 260px;">
+            <span style="font-size: 0.78rem; text-transform: uppercase; font-weight: 700; letter-spacing: 0.1em; color: var(--accent);">${isAlbum ? 'Downloaded Album' : 'Downloaded Playlist'}</span>
+            <h1 style="font-size: 2rem; font-weight: 800; color: var(--text-primary); margin: 0; line-height: 1.15;">${cleanTitle}</h1>
+            <div style="font-size: 0.88rem; color: var(--text-secondary); display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+              <span style="font-weight: 600; color: var(--text-primary);">${dominantArtist}</span>
+              <span>•</span>
+              <span>${tracks.length} track${tracks.length > 1 ? 's' : ''}</span>
+              <span>•</span>
+              <span>${durFormatted}</span>
+            </div>
+
+            <div style="display: flex; gap: 10px; align-items: center; margin-top: 10px;">
+              <button id="btn-play-all-album-tracks" style="background: var(--text-primary); color: var(--bg-base); border: none; padding: 10px 24px; border-radius: 24px; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 6px;">
+                <i data-lucide="play" style="width: 16px; height: 16px; fill: currentColor;"></i>
+                <span>Play</span>
+              </button>
+              <button id="btn-shuffle-album-tracks" style="background: transparent; color: var(--text-primary); border: 1px solid var(--border-strong); padding: 10px 24px; border-radius: 24px; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 6px;">
+                <i data-lucide="shuffle" style="width: 16px; height: 16px;"></i>
+                <span>Shuffle</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div style="flex: 1; overflow-y: auto; overflow-x: hidden;">
+          <div class="song-table-container" style="overflow: visible; padding-bottom: 24px;">
+            <div class="song-table-header" style="grid-template-columns: 48px minmax(200px, 2fr) minmax(140px, 1.5fr) 80px 80px 100px; position: sticky; top: 0; z-index: 10;">
+              <div>#</div>
+              <div>Title</div>
+              <div>Artist</div>
+              <div>Duration</div>
+              <div>Bitrate</div>
+              <div style="text-align: right;">Actions</div>
+            </div>
+            <div class="dl-album-songs-body" style="width: 100%;">
+              ${tracks.map((track, idx) => {
+                const currentPlayingId = window.player?.currentTrack?.id;
+                const isCurrent = currentPlayingId && String(currentPlayingId) === String(track.id);
+                return `
+                  <div class="song-row downloaded-song-row ${isCurrent ? 'active-playing' : ''}" 
+                       data-id="${track.id}" 
+                       data-idx="${idx}" 
+                       style="grid-template-columns: 48px minmax(200px, 2fr) minmax(140px, 1.5fr) 80px 80px 100px;">
+                    <div class="song-thumbnail-wrapper">
+                      <img class="song-row-art" src="/api/art/${track.id}" onerror="this.src='/static/icons/default-art.svg'" alt="art" loading="lazy">
+                      <div class="song-play-overlay">
+                        <i data-lucide="${isCurrent && window.player?.isPlaying ? 'pause' : 'play'}"></i>
+                      </div>
+                    </div>
+                    <div class="song-title-cell" title="${track.title}">
+                      <span style="font-weight: 600;">${track.title}</span>
+                    </div>
+                    <div class="song-text-cell" title="${track.artist}">${track.artist}</div>
+                    <div class="song-text-cell">${track.duration_fmt || '0:00'}</div>
+                    <div class="song-text-cell" style="color: var(--text-muted); font-size: 0.8rem;">${track.bitrate ? track.bitrate + 'k' : '320k'}</div>
+                    <div class="song-text-cell" style="text-align: right; display: flex; gap: 6px; justify-content: flex-end; align-items: center;">
+                      <button class="btn-dl-add-pl row-context-btn" data-id="${track.id}" title="Add to Playlist" aria-label="Add to Playlist">
+                        <i data-lucide="plus"></i>
+                      </button>
+                      <button class="btn-dl-reveal row-context-btn" data-id="${track.id}" title="Reveal in Folder" aria-label="Reveal File">
+                        <i data-lucide="folder"></i>
+                      </button>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    if (window.lucide) {
+      window.lucide.createIcons({ container: container });
+    }
+
+    // Play All & Shuffle matching imported playlist
+    const btnPlayAll = document.getElementById('btn-play-all-album-tracks');
+    if (btnPlayAll) {
+      btnPlayAll.addEventListener('click', () => {
+        if (tracks.length > 0 && window.playlists && window.player) {
+          window.playlists.setQueue(tracks, 0);
+          window.player.playTrack(tracks[0].id, true);
+        }
+      });
+    }
+
+    const btnShuffle = document.getElementById('btn-shuffle-album-tracks');
+    if (btnShuffle) {
+      btnShuffle.addEventListener('click', () => {
+        if (tracks.length > 0 && window.playlists && window.player) {
+          const randomIdx = Math.floor(Math.random() * tracks.length);
+          window.playlists.setQueue(tracks, randomIdx);
+          window.playlists.isShuffled = false;
+          window.playlists.toggleShuffle();
+          const first = window.playlists.activeQueue[0];
+          if (first) window.player.playTrack(first.id, true);
+        }
+      });
+    }
+
+    // Song rows bindings
+    container.querySelectorAll('.dl-album-songs-body .song-row').forEach((row, idx) => {
+      row.addEventListener('click', (e) => {
+        if (e.target.closest('button') || e.target.closest('.row-context-btn')) return;
+        if (window.playlists && window.player) {
+          window.playlists.setQueue(tracks, idx);
+          window.player.playTrack(row.dataset.id, true);
+        }
+      });
+
+      const playOverlay = row.querySelector('.song-play-overlay');
+      if (playOverlay) {
+        playOverlay.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (window.playlists && window.player) {
+            window.playlists.setQueue(tracks, idx);
+            window.player.playTrack(row.dataset.id, true);
+          }
+        });
+      }
+
+      row.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        const tr = tracks[idx];
+        if (window.contextMenu && tr) {
+          window.contextMenu.showForTrack(e.clientX, e.clientY, tr, () => {
+            if (window.playlists && window.player) {
+              window.playlists.setQueue(tracks, idx);
+              window.player.playTrack(tr.id, true);
+            }
+          });
+        }
+      });
+
+      const addPlBtn = row.querySelector('.btn-dl-add-pl');
+      if (addPlBtn) {
+        addPlBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const tr = tracks[idx];
+          if (window.contextMenu && tr) {
+            const rect = addPlBtn.getBoundingClientRect();
+            window.contextMenu.showForTrack(rect.left, rect.bottom + 4, tr);
+          }
+        });
+      }
+
+      // Drag and drop support
+      row.setAttribute('draggable', 'true');
+      row.addEventListener('dragstart', (e) => {
+        const tr = tracks[idx];
+        if (tr) {
+          e.dataTransfer.setData('text/plain', tr.id);
+          e.dataTransfer.setData('application/json', JSON.stringify(tr));
+          e.dataTransfer.effectAllowed = 'copyMove';
+        }
+      });
+
+      const revealBtn = row.querySelector('.btn-dl-reveal');
+      if (revealBtn) {
+        revealBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const tr = tracks[idx];
+          window.api.revealFile(tr.id, tr.path || '');
+          window.toast?.show("Opened directory in file manager", "info");
+        });
+      }
+    });
+
+    // Allow dropping tracks into this downloaded collection
+    const albumTableContainer = container.querySelector('.song-table-container');
+    if (albumTableContainer) {
+      albumTableContainer.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+      });
+      albumTableContainer.addEventListener('drop', (e) => {
+        e.preventDefault();
+        const trackId = e.dataTransfer.getData('text/plain');
+        if (!trackId) return;
+        const track = (window.library?.tracks && window.library.tracks[trackId]) || (window.onlineTracks && window.onlineTracks[trackId]);
+        if (track) {
+          track.playlist_folder = folderName;
+          track.is_playlist_track = true;
+          window.onlineTracks = window.onlineTracks || {};
+          window.onlineTracks[track.id] = track;
+          if (!tracks.some(d => String(d.id) === String(track.id))) {
+            tracks.push(track);
+            if (this.cachedDownloads && !this.cachedDownloads.some(d => String(d.id) === String(track.id))) {
+              this.cachedDownloads.push(track);
+            }
+            this.renderDownloadedAlbumView(folderName);
+            this.updateSidebarDownloads();
+            window.toast?.show(`Added "${track.title}" to ${folderName}`, "success");
+          }
+        }
+      });
+    }
+  }
+
   async triggerOnlineSearch(query) {
     if (!query) return;
     this.lastOnlineQuery = query;
@@ -1435,6 +2491,14 @@ class ViewsManager {
     if (!resultsContainer) return;
 
     const results = data.results || [];
+
+    // Clear stale download tasks that aren't actively downloading
+    for (const [taskId, task] of this.downloadTasks.entries()) {
+      if (task.status !== 'downloading' && task.status !== 'starting' && task.status !== 'converting') {
+        this.downloadTasks.delete(taskId);
+      }
+    }
+
     if (results.length === 0) {
       resultsContainer.innerHTML = `
         <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 50px 20px; text-align: center; color: var(--text-muted); gap: 10px;">
@@ -1508,20 +2572,11 @@ class ViewsManager {
               <i data-lucide="plus"></i>
             </button>
             <button class="btn-online-download row-context-btn" data-id="${track.id}" title="${isSaved ? 'Saved in Safe Folder' : (isDownloading ? 'Downloading...' : 'Download to Safe Folder')}" aria-label="Download" ${isSaved ? 'disabled style="color: #10b981; border-color: #10b981;"' : (isDownloading ? 'disabled' : '')}>
-              ${isSaved ? '✓ Saved' : (isDownloading ? `<span class="dl-btn-pct" style="font-size: 0.72rem; font-weight: 700; color: var(--accent);">${activeTask.status === 'converting' ? 'Conv...' : (activeTask.percent || 0) + '%'}</span>` : '<i data-lucide="download"></i>')}
+              ${isSaved ? '✓ Saved' : (isDownloading ? `<span class="dl-btn-pct" style="font-size: 0.72rem; font-weight: 700; color: var(--accent);">${activeTask?.status === 'converting' ? 'Conv...' : (activeTask?.percent || 0) + '%'}</span>` : '<i data-lucide="download"></i>')}
             </button>
             <button class="row-context-btn btn-online-ctx" data-id="${track.id}" title="More Options" aria-label="More Options">
               <i data-lucide="more-vertical"></i>
             </button>
-          </div>
-          <div class="download-row-progress-container" id="dl-row-prog-${track.id}" style="${isDownloading ? 'display: flex;' : 'display: none;'}">
-            <div style="display: flex; justify-content: space-between; align-items: center; font-size: 0.75rem; color: var(--text-secondary); margin-bottom: 2px;">
-              <span id="dl-row-status-${track.id}" style="font-weight: 600; color: var(--accent);">${activeTask?.status === 'converting' ? 'Converting audio to MP3...' : 'Downloading audio...'}</span>
-              <span id="dl-row-pct-${track.id}" style="font-weight: 700; color: var(--accent);">${activeTask?.percent || 0}%</span>
-            </div>
-            <div class="download-row-progress-bar">
-              <div class="download-row-progress-fill" id="dl-row-fill-${track.id}" style="width: ${activeTask?.percent || 0}%;"></div>
-            </div>
           </div>
         </div>
       `;
@@ -1927,6 +2982,14 @@ class ViewsManager {
             });
           }
 
+          // Trigger direct client browser download push
+          if (!this.pushedBrowserDownloads.has(track.id)) {
+            this.pushedBrowserDownloads.add(track.id);
+            const dlUrl = stat.download_url || `/api/download/file/${track.id}`;
+            const dlName = stat.filename || `${track.title || 'audio'}.mp3`;
+            this.triggerBrowserFileDownload(dlUrl, dlName);
+          }
+
           window.toast.show(`✓ Downloaded "${track.title}" to Safe Folder!`, "success");
 
           if (window.library) {
@@ -2054,6 +3117,13 @@ class ViewsManager {
 
             if (trackStat.status === 'completed' || tPct >= 100) {
               task.status = 'completed';
+              if (!this.pushedBrowserDownloads.has(track.id)) {
+                this.pushedBrowserDownloads.add(track.id);
+                const dlUrl = trackStat.download_url || `/api/download/file/${track.id}`;
+                const dlName = trackStat.filename || `${track.title || 'audio'}.mp3`;
+                this.triggerBrowserFileDownload(dlUrl, dlName);
+                window.toast.show(`📥 Downloaded "${track.title}" to browser!`, "info");
+              }
               if (row) {
                 row.classList.remove('downloading-faded-row');
                 row.classList.add('download-finished');

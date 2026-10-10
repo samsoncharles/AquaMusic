@@ -43,6 +43,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         *lastSlash = L'\0';
     }
 
+    // Explicitly set the current working directory to the application root
+    SetCurrentDirectoryW(exeDir);
+
     // Locate control_panel.py
     PathCombineW(scriptPath, exeDir, L"control_panel.py");
     if (!FileExists(scriptPath)) {
@@ -67,23 +70,30 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         PathCombineW(pythonPath, exeDir, L"python.exe");
     }
 
-    // 2. Search Windows PATH for pythonw.exe or python.exe
+    // 2. Search Windows PATH for pythonw.exe, pyw.exe, python.exe, or py.exe
     if (!FileExists(pythonPath)) {
         wchar_t found[MAX_PATH];
         if (SearchPathW(NULL, L"pythonw.exe", NULL, MAX_PATH, found, NULL)) {
             wcsncpy(pythonPath, found, MAX_PATH);
+        } else if (SearchPathW(NULL, L"pyw.exe", NULL, MAX_PATH, found, NULL)) {
+            wcsncpy(pythonPath, found, MAX_PATH);
         } else if (SearchPathW(NULL, L"python.exe", NULL, MAX_PATH, found, NULL)) {
+            wcsncpy(pythonPath, found, MAX_PATH);
+        } else if (SearchPathW(NULL, L"py.exe", NULL, MAX_PATH, found, NULL)) {
             wcsncpy(pythonPath, found, MAX_PATH);
         }
     }
 
-    // 3. Check common Windows installation paths
+    // 3. Check common Windows installation paths (Python 3.10 - 3.14)
     if (!FileExists(pythonPath)) {
         const wchar_t* commonPaths[] = {
+            L"C:\\Python314\\pythonw.exe",
             L"C:\\Python313\\pythonw.exe",
             L"C:\\Python312\\pythonw.exe",
             L"C:\\Python311\\pythonw.exe",
             L"C:\\Python310\\pythonw.exe",
+            L"C:\\Program Files\\Python314\\pythonw.exe",
+            L"C:\\Program Files\\Python313\\pythonw.exe",
             L"C:\\Program Files\\Python312\\pythonw.exe",
             L"C:\\Program Files\\Python311\\pythonw.exe",
             L"C:\\Program Files\\Python310\\pythonw.exe",
@@ -96,16 +106,24 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         }
     }
 
-    // Check %LOCALAPPDATA%\Programs\Python
+    // 4. Check %LOCALAPPDATA%\Programs\Python and Microsoft Store Python
     if (!FileExists(pythonPath)) {
-        wchar_t userPy[MAX_PATH];
-        ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\Programs\\Python\\Python312\\pythonw.exe", userPy, MAX_PATH);
-        if (FileExists(userPy)) {
-            wcsncpy(pythonPath, userPy, MAX_PATH);
-        } else {
-            ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\Programs\\Python\\Python311\\pythonw.exe", userPy, MAX_PATH);
-            if (FileExists(userPy)) {
-                wcsncpy(pythonPath, userPy, MAX_PATH);
+        const wchar_t* envCandidates[] = {
+            L"%LOCALAPPDATA%\\Programs\\Python\\Python314\\pythonw.exe",
+            L"%LOCALAPPDATA%\\Programs\\Python\\Python313\\pythonw.exe",
+            L"%LOCALAPPDATA%\\Programs\\Python\\Python312\\pythonw.exe",
+            L"%LOCALAPPDATA%\\Programs\\Python\\Python311\\pythonw.exe",
+            L"%LOCALAPPDATA%\\Programs\\Python\\Python310\\pythonw.exe",
+            L"%LOCALAPPDATA%\\Microsoft\\WindowsApps\\pythonw.exe",
+            L"%LOCALAPPDATA%\\Microsoft\\WindowsApps\\python3.exe",
+            L"%LOCALAPPDATA%\\Microsoft\\WindowsApps\\python.exe"
+        };
+        for (size_t k = 0; k < sizeof(envCandidates) / sizeof(envCandidates[0]); k++) {
+            wchar_t expanded[MAX_PATH];
+            ExpandEnvironmentStringsW(envCandidates[k], expanded, MAX_PATH);
+            if (FileExists(expanded)) {
+                wcsncpy(pythonPath, expanded, MAX_PATH);
+                break;
             }
         }
     }

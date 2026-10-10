@@ -8,7 +8,7 @@ RequestExecutionLevel user
 !include "FileFunc.nsh"
 
 Name "AquaMusic"
-OutFile "..\release\AquaMusic-1.0.1-Setup.exe"
+OutFile "..\release\AquaMusic-1.0.2-Setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\AquaMusic"
 InstallDirRegKey HKCU "Software\AquaMusic" "InstallDir"
 
@@ -54,7 +54,7 @@ Section "AquaMusic (required)" SecMain
     ; Windows Add/Remove Programs Registry
     WriteRegStr HKCU "Software\AquaMusic" "InstallDir" "$INSTDIR"
     WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\AquaMusic" "DisplayName" "AquaMusic"
-    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\AquaMusic" "DisplayVersion" "1.0.1"
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\AquaMusic" "DisplayVersion" "1.0.2"
     WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\AquaMusic" "DisplayIcon" "$INSTDIR\AquaMusic.exe,0"
     WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\AquaMusic" "UninstallString" '"$INSTDIR\Uninstall.exe"'
     WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\AquaMusic" "Publisher" "AquaMusic Team"

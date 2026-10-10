@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="accent_violet">#8B5CF6</color>
+    <color name="accent_glow">#4D8B5CF6</color>
+    <color name="accent_dim">#268B5CF6</color>
+    <color name="bg_dark">#12111A</color>
+    <color name="bg_surface">#1C1929</color>
+    <color name="bg_surface_2">#242036</color>
+    <color name="text_primary">#F8FAFC</color>
+    <color name="text_secondary">#94A3B8</color>
+    <color name="text_muted">#64748B</color>
+    <color name="border_color">#2E2942</color>
+
+    <!-- Preset Theme Colors -->
+    <color name="theme_midnight_blue">#00D2FF</color>
+    <color name="theme_nord">#88C0D0</color>
+    <color name="theme_carbon">#E4E4E7</color>
+    <color name="theme_pure_light">#7C6AF7</color>
+
+    <!-- Translucent Overlay -->
+    <color name="lockscreen_scrim">#CC0D0B14</color>
+    <color name="ic_launcher_background">#12111A</color>
+    <color name="transparent">#00000000</color>
+    <color name="black">#000000</color>
+    <color name="white">#FFFFFF</color>
+</resources>
+

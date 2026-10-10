@@ -1,0 +1,145 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_container"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="@drawable/widget_card_bg"
+    android:padding="12dp">
+
+    <!-- Top Bar: Logo & Brand + Dynamic Theme Accent -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:layout_marginBottom="8dp">
+
+        <ImageView
+            android:id="@+id/widget_app_logo"
+            android:layout_width="22dp"
+            android:layout_height="22dp"
+            android:src="@drawable/ic_launcher"
+            android:contentDescription="AquaMusic Logo" />
+
+        <TextView
+            android:id="@+id/widget_brand_name"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginStart="8dp"
+            android:text="AquaMusic"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:textColor="#CCFFFFFF" />
+
+        <TextView
+            android:id="@+id/widget_theme_badge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="HI-FI"
+            android:textSize="10sp"
+            android:textStyle="bold"
+            android:textColor="@color/accent_violet"
+            android:paddingHorizontal="6dp"
+            android:paddingVertical="2dp" />
+    </LinearLayout>
+
+    <!-- Center Section: Album Art & Track Info -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+
+        <ImageView
+            android:id="@+id/widget_album_art"
+            android:layout_width="54dp"
+            android:layout_height="54dp"
+            android:src="@drawable/ic_launcher"
+            android:background="@drawable/album_art_rounded"
+            android:scaleType="centerCrop"
+            android:clipToOutline="true"
+            android:contentDescription="Album Art" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:layout_marginStart="12dp">
+
+            <TextView
+                android:id="@+id/widget_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="AquaMusic Player"
+                android:textSize="15sp"
+                android:textStyle="bold"
+                android:textColor="#FFFFFF"
+                android:singleLine="true"
+                android:ellipsize="marquee"
+                android:marqueeRepeatLimit="marquee_forever" />
+
+            <TextView
+                android:id="@+id/widget_artist"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="Tap to play music"
+                android:textSize="12sp"
+                android:textColor="#9E9E9E"
+                android:singleLine="true"
+                android:ellipsize="end" />
+
+            <!-- Real-time Synced Lyrics Line in Widget -->
+            <TextView
+                android:id="@+id/widget_lyrics_line"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:text="♪ Synced lyrics preview ♪"
+                android:textSize="11sp"
+                android:textColor="@color/accent_violet"
+                android:textStyle="italic"
+                android:singleLine="true"
+                android:ellipsize="marquee" />
+        </LinearLayout>
+
+        <!-- Transport Controls -->
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:layout_marginStart="8dp">
+
+            <ImageView
+                android:id="@+id/widget_btn_prev"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:padding="4dp"
+                android:src="@drawable/ic_prev"
+                android:contentDescription="Previous" />
+
+            <ImageView
+                android:id="@+id/widget_btn_play"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:layout_marginHorizontal="4dp"
+                android:background="@drawable/play_button_circle"
+                android:padding="8dp"
+                android:src="@drawable/ic_play"
+                android:contentDescription="Play/Pause" />
+
+            <ImageView
+                android:id="@+id/widget_btn_next"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:padding="4dp"
+                android:src="@drawable/ic_next"
+                android:contentDescription="Next" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>
+

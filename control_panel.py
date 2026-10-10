@@ -14,8 +14,9 @@ import subprocess
 import webbrowser
 from datetime import datetime
 
-# Ensure the app root is in sys.path
+# Ensure the app root is in sys.path and current working directory
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
+os.chdir(APP_DIR)
 if APP_DIR not in sys.path:
     sys.path.insert(0, APP_DIR)
 
@@ -56,7 +57,7 @@ def check_dependencies():
 # ── CLI Fallback Mode (Headless / Terminal) ──────────────────────────────────
 def run_cli_mode(port=5000):
     print("=" * 64)
-    print("       🎵 AquaMusic Server v1.0.1 (CLI Mode)")
+    print("       🎵 AquaMusic Server v1.0.2 (CLI Mode)")
     print("=" * 64)
 
     missing = check_dependencies()
@@ -105,7 +106,7 @@ def run_gui_mode():
             # className="aquamusic" ensures GNOME Shell matches the window with aquamusic.desktop
             super().__init__(className="aquamusic")
 
-            self.title("AquaMusic Control Panel v1.0.1")
+            self.title("AquaMusic Control Panel v1.0.2")
             self.geometry("740x560")
             self.minsize(680, 500)
 
@@ -130,6 +131,7 @@ def run_gui_mode():
             self.is_running = False
             self.server_port = 5000
             self.lan_ip = get_lan_ip()
+            self.logs_collapsed = False
 
             # Set window icon (PNG for Linux/GNOME via iconphoto, ICO for Windows via iconbitmap)
             self._icon_img = None
@@ -164,6 +166,8 @@ def run_gui_mode():
             self.log("AquaMusic Control Panel initialized.")
             self.log(f"Ready. Set your desired port (default: {self.server_port}) and click '▶ Start'.")
             self.check_reqs_async()
+            if "--start" in sys.argv or "--autostart" in sys.argv:
+                self.after(400, self.start_server)
 
         def _create_widgets(self):
             # Top Banner
@@ -179,7 +183,7 @@ def run_gui_mode():
             lbl_title = tk.Label(title_frame, text="AquaMusic Control Panel", font=("Segoe UI", 14, "bold"), bg=self.c_panel, fg=self.c_text)
             lbl_title.pack(side=tk.LEFT)
 
-            lbl_ver = tk.Label(title_frame, text="v1.0.1", font=("Segoe UI", 10), bg=self.c_panel, fg=self.c_muted)
+            lbl_ver = tk.Label(title_frame, text="v1.0.2", font=("Segoe UI", 10), bg=self.c_panel, fg=self.c_muted)
             lbl_ver.pack(side=tk.LEFT, padx=(6, 0))
 
             # Status pill in top right
@@ -264,17 +268,19 @@ def run_gui_mode():
                                        command=lambda: self.copy_to_clipboard(f"http://127.0.0.1:{self.server_port}"))
             btn_copy_local.pack(side=tk.LEFT, padx=6)
 
-            # Network URL Row
+            # Network URL Row (Dynamic - Only displayed when admin allows external access or enables Port 80 sharing)
             row_lan = tk.Frame(url_frame, bg=self.c_panel, pady=3)
             row_lan.pack(fill=tk.X)
-            tk.Label(row_lan, text="➜ Network (LAN):", width=16, anchor="w", font=("Segoe UI", 9, "bold"), bg=self.c_panel, fg=self.c_muted).pack(side=tk.LEFT)
-            self.lbl_lan_url = tk.Label(row_lan, text=f"http://{self.lan_ip}:{self.server_port}", font=("Consolas", 10, "bold"), bg=self.c_panel, fg="#34d399", cursor="hand2")
+            self.lbl_lan_header = tk.Label(row_lan, text="➜ Network (LAN):", width=18, anchor="w", font=("Segoe UI", 9, "bold"), bg=self.c_panel, fg=self.c_muted)
+            self.lbl_lan_header.pack(side=tk.LEFT)
+            self.current_lan_url = ""
+            self.lbl_lan_url = tk.Label(row_lan, text="Disabled (Localhost Only)", font=("Consolas", 10, "bold"), bg=self.c_panel, fg=self.c_muted)
             self.lbl_lan_url.pack(side=tk.LEFT, padx=6)
             self.lbl_lan_url.bind("<Button-1>", lambda e: self.open_browser(lan=True))
 
-            btn_copy_lan = tk.Button(row_lan, text="📋 Copy", font=("Segoe UI", 8), bg=self.c_card, fg=self.c_text, relief=tk.FLAT, padx=6, pady=1, cursor="hand2",
-                                     command=lambda: self.copy_to_clipboard(f"http://{self.lan_ip}:{self.server_port}"))
-            btn_copy_lan.pack(side=tk.LEFT, padx=6)
+            self.btn_copy_lan = tk.Button(row_lan, text="📋 Copy", font=("Segoe UI", 8), bg=self.c_card, fg=self.c_text, relief=tk.FLAT, padx=6, pady=1, cursor="hand2", state=tk.DISABLED,
+                                          command=lambda: self.copy_to_clipboard(self.current_lan_url))
+            self.btn_copy_lan.pack(side=tk.LEFT, padx=6)
 
             # Toolbar actions
             action_bar = tk.Frame(body, bg=self.c_bg)
@@ -285,34 +291,129 @@ def run_gui_mode():
                                         command=self.open_music_folder)
             btn_safe_folder.pack(side=tk.LEFT, padx=(0, 6))
 
+            btn_sessions = tk.Button(action_bar, text="👥 Guest Sessions", font=("Segoe UI", 9),
+                                     bg=self.c_panel, fg=self.c_accent, relief=tk.FLAT, padx=10, pady=4, cursor="hand2",
+                                     command=self.show_sessions_dialog)
+            btn_sessions.pack(side=tk.LEFT, padx=(0, 6))
+
             self.btn_reqs = tk.Button(action_bar, text="📦 Install Requirements", font=("Segoe UI", 9),
                                       bg=self.c_panel, fg=self.c_text, relief=tk.FLAT, padx=10, pady=4, cursor="hand2",
                                       command=self.install_requirements)
             self.btn_reqs.pack(side=tk.LEFT, padx=(0, 6))
-
-            btn_clear_log = tk.Button(action_bar, text="🧹 Clear Log", font=("Segoe UI", 9),
-                                      bg=self.c_panel, fg=self.c_muted, relief=tk.FLAT, padx=8, pady=4, cursor="hand2",
-                                      command=self.clear_log)
-            btn_clear_log.pack(side=tk.LEFT)
 
             btn_quit = tk.Button(action_bar, text="✖ Quit", font=("Segoe UI", 9),
                                  bg="#3b1d22", fg=self.c_danger, relief=tk.FLAT, padx=12, pady=4, cursor="hand2",
                                  command=self.on_quit)
             btn_quit.pack(side=tk.RIGHT)
 
-            # Real-Time Activity Log (Bottom Half - XAMPP style)
-            log_frame = tk.LabelFrame(body, text=" Activity Log ", font=("Segoe UI", 9, "bold"),
-                                      bg=self.c_panel, fg=self.c_text, padx=6, pady=6,
-                                      highlightthickness=1, highlightbackground=self.c_border)
-            log_frame.pack(fill=tk.BOTH, expand=True)
+            # Real-Time Activity Log (Collapsible - XAMPP style)
+            self.log_frame = tk.LabelFrame(body, text=" Activity Log ", font=("Segoe UI", 9, "bold"),
+                                           bg=self.c_panel, fg=self.c_text, padx=6, pady=6,
+                                           highlightthickness=1, highlightbackground=self.c_border)
+            self.log_frame.pack(fill=tk.BOTH, expand=True)
 
-            self.log_text = tk.Text(log_frame, bg="#0d0f14", fg="#d1d5db", font=("Consolas", 9),
+            # Log Controls Header inside log_frame
+            log_hdr = tk.Frame(self.log_frame, bg=self.c_panel)
+            log_hdr.pack(fill=tk.X, pady=(0, 4))
+
+            self.btn_toggle_logs = tk.Button(log_hdr, text="▲ Hide Logs", font=("Segoe UI", 8),
+                                             bg=self.c_card, fg=self.c_accent, relief=tk.FLAT, padx=8, pady=2, cursor="hand2",
+                                             command=self.toggle_logs)
+            self.btn_toggle_logs.pack(side=tk.LEFT)
+
+            btn_clear_log = tk.Button(log_hdr, text="🧹 Clear", font=("Segoe UI", 8),
+                                      bg=self.c_card, fg=self.c_muted, relief=tk.FLAT, padx=8, pady=2, cursor="hand2",
+                                      command=self.clear_log)
+            btn_clear_log.pack(side=tk.LEFT, padx=6)
+
+            self.lbl_log_stats = tk.Label(log_hdr, text="Live server log stream", font=("Segoe UI", 8), bg=self.c_panel, fg=self.c_muted)
+            self.lbl_log_stats.pack(side=tk.RIGHT)
+
+            # Scrollable Log Content Frame
+            self.log_content_frame = tk.Frame(self.log_frame, bg=self.c_panel)
+            self.log_content_frame.pack(fill=tk.BOTH, expand=True)
+
+            self.log_text = tk.Text(self.log_content_frame, bg="#0d0f14", fg="#d1d5db", font=("Consolas", 9),
                                     wrap=tk.WORD, relief=tk.FLAT, padx=8, pady=6, insertbackground="#38bdf8")
             self.log_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
-            scrollbar = tk.Scrollbar(log_frame, command=self.log_text.yview, bg=self.c_panel)
+            scrollbar = tk.Scrollbar(self.log_content_frame, command=self.log_text.yview, bg=self.c_panel)
             scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
             self.log_text.config(yscrollcommand=scrollbar.set)
+
+        def toggle_logs(self):
+            """Toggle visibility of the activity log console."""
+            self.logs_collapsed = not self.logs_collapsed
+            if self.logs_collapsed:
+                self.log_content_frame.pack_forget()
+                self.btn_toggle_logs.config(text="▼ Show Logs")
+                self.geometry("740x360")
+            else:
+                self.log_content_frame.pack(fill=tk.BOTH, expand=True)
+                self.btn_toggle_logs.config(text="▲ Hide Logs")
+                self.geometry("740x560")
+
+        def show_sessions_dialog(self):
+            """Display connected guest sessions and permit host to revoke them."""
+            dlg = tk.Toplevel(self)
+            dlg.title("AquaMusic - Connected Guest Sessions")
+            dlg.geometry("560x360")
+            dlg.configure(bg=self.c_bg)
+            dlg.transient(self)
+
+            tk.Label(dlg, text="Connected Guest Sessions (Port 80 LAN Sharing)", font=("Segoe UI", 11, "bold"),
+                     bg=self.c_bg, fg=self.c_text, pady=10).pack()
+
+            list_frame = tk.Frame(dlg, bg=self.c_panel, padx=10, pady=10, highlightthickness=1, highlightbackground=self.c_border)
+            list_frame.pack(fill=tk.BOTH, expand=True, padx=14, pady=(0, 10))
+
+            canvas = tk.Canvas(list_frame, bg=self.c_panel, highlightthickness=0)
+            sb = tk.Scrollbar(list_frame, orient="vertical", command=canvas.yview)
+            scroll_body = tk.Frame(canvas, bg=self.c_panel)
+
+            scroll_body.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+            canvas.create_window((0, 0), window=scroll_body, anchor="nw")
+            canvas.configure(yscrollcommand=sb.set)
+
+            canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+            sb.pack(side=tk.RIGHT, fill=tk.Y)
+
+            def refresh():
+                for w in scroll_body.winfo_children():
+                    w.destroy()
+                try:
+                    import app as aquamusic
+                    with aquamusic.database_connection() as conn:
+                        rows = conn.execute(
+                            "SELECT token, ip, duration_seconds, expires_at, created_at, status FROM active_sessions WHERE status = 'active' ORDER BY created_at DESC"
+                        ).fetchall()
+                    if not rows:
+                        tk.Label(scroll_body, text="No active guest sessions connected.", font=("Segoe UI", 10), bg=self.c_panel, fg=self.c_muted, pady=24).pack()
+                        return
+                    for token, ip, dur, exp, cr, st in rows:
+                        row_f = tk.Frame(scroll_body, bg=self.c_card, padx=10, pady=8, highlightthickness=1, highlightbackground=self.c_border)
+                        row_f.pack(fill=tk.X, pady=3)
+                        rem = "♾ Lifetime" if exp <= 0 else f"⏳ {int(max(0, exp - time.time()))}s left"
+                        tk.Label(row_f, text=f"🌐 IP: {ip}", font=("Segoe UI", 9, "bold"), bg=self.c_card, fg=self.c_text).pack(side=tk.LEFT, padx=6)
+                        tk.Label(row_f, text=f"({rem})", font=("Segoe UI", 8), bg=self.c_card, fg=self.c_muted).pack(side=tk.LEFT, padx=6)
+                        def revoke_tok(t=token, f=row_f):
+                            try:
+                                with aquamusic.database_connection() as c:
+                                    c.execute("UPDATE active_sessions SET status = 'revoked' WHERE token = ?", (t,))
+                                f.destroy()
+                                self.log(f"Revoked guest session token: {t[:8]}...")
+                            except Exception as ex:
+                                self.log(f"Error revoking session: {ex}")
+                        tk.Button(row_f, text="Revoke", font=("Segoe UI", 8, "bold"), bg="#451a1a", fg=self.c_danger,
+                                  relief=tk.FLAT, padx=8, pady=2, cursor="hand2", command=revoke_tok).pack(side=tk.RIGHT)
+                except Exception as e:
+                    tk.Label(scroll_body, text=f"Could not load sessions: {e}", font=("Segoe UI", 9), bg=self.c_panel, fg=self.c_danger).pack()
+
+            refresh()
+            b_bar = tk.Frame(dlg, bg=self.c_bg, padx=14, pady=8)
+            b_bar.pack(fill=tk.X)
+            tk.Button(b_bar, text="🔄 Refresh", font=("Segoe UI", 9), bg=self.c_panel, fg=self.c_text, relief=tk.FLAT, padx=10, pady=3, cursor="hand2", command=refresh).pack(side=tk.LEFT)
+            tk.Button(b_bar, text="Close", font=("Segoe UI", 9), bg=self.c_panel, fg=self.c_text, relief=tk.FLAT, padx=10, pady=3, cursor="hand2", command=dlg.destroy).pack(side=tk.RIGHT)
 
         def log(self, message):
             """Append a timestamped line to the activity log."""
@@ -337,7 +438,46 @@ def run_gui_mode():
                 if 1 <= port_num <= 65535:
                     self.server_port = port_num
                     self.lbl_local_url.config(text=f"http://127.0.0.1:{port_num}")
-                    self.lbl_lan_url.config(text=f"http://{self.lan_ip}:{port_num}")
+                    self.update_network_status()
+
+        def update_network_status(self):
+            """Updates the Network (LAN) URL display according to sharing & external access settings."""
+            if not self.is_running:
+                self.current_lan_url = ""
+                self.lbl_lan_header.config(text="➜ Network (LAN):")
+                self.lbl_lan_url.config(text="Server not running", fg=self.c_muted, cursor="")
+                self.btn_copy_lan.config(state=tk.DISABLED)
+            else:
+                try:
+                    import app as aquamusic
+                    cfg = aquamusic.load_share_config()
+                except Exception:
+                    cfg = {'enabled': False, 'allow_external_admin': False}
+
+                sharing_enabled = cfg.get('enabled', False)
+                allow_ext_admin = cfg.get('allow_external_admin', False)
+
+                if sharing_enabled:
+                    # Port 80 Guest Network Sharing is enabled
+                    self.current_lan_url = f"http://{self.lan_ip}"
+                    self.lbl_lan_header.config(text="➜ Network (Port 80):")
+                    self.lbl_lan_url.config(text=self.current_lan_url, fg="#34d399", cursor="hand2")
+                    self.btn_copy_lan.config(state=tk.NORMAL)
+                elif allow_ext_admin:
+                    # Port 5000 External Admin Access is allowed
+                    self.current_lan_url = f"http://{self.lan_ip}:{self.server_port}"
+                    self.lbl_lan_header.config(text=f"➜ Network (Port {self.server_port}):")
+                    self.lbl_lan_url.config(text=self.current_lan_url, fg="#38bdf8", cursor="hand2")
+                    self.btn_copy_lan.config(state=tk.NORMAL)
+                else:
+                    # External access is restricted to localhost
+                    self.current_lan_url = ""
+                    self.lbl_lan_header.config(text="➜ Network (LAN):")
+                    self.lbl_lan_url.config(text="Disabled (Localhost Only)", fg=self.c_muted, cursor="")
+                    self.btn_copy_lan.config(state=tk.DISABLED)
+
+            if self.winfo_exists():
+                self.after(2000, self.update_network_status)
 
         def check_reqs_async(self):
             def _check():
@@ -411,7 +551,7 @@ def run_gui_mode():
                 # Update UI
                 self.lbl_pid.config(text=str(pid), fg=self.c_text)
                 self.lbl_local_url.config(text=f"http://127.0.0.1:{self.server_port}")
-                self.lbl_lan_url.config(text=f"http://{self.lan_ip}:{self.server_port}")
+                self.update_network_status()
 
                 self.btn_toggle.config(text="⏹ Stop", bg=self.c_danger, activebackground="#dc2626")
                 self.btn_open.config(state=tk.NORMAL)
@@ -421,8 +561,8 @@ def run_gui_mode():
 
                 self.log(f"Server started on port {self.server_port} (PID: {pid}).")
                 self.log(f"Local Access:   http://127.0.0.1:{self.server_port}")
-                if self.lan_ip != "127.0.0.1":
-                    self.log(f"Network Access: http://{self.lan_ip}:{self.server_port}")
+                if self.current_lan_url:
+                    self.log(f"Network Access: {self.current_lan_url}")
 
                 # Open browser automatically after starting
                 self.after(600, self.open_browser)
@@ -444,6 +584,12 @@ def run_gui_mode():
 
             self.log("Stopping AquaMusic server...")
             try:
+                import app as aquamusic
+                aquamusic.stop_share_server()
+            except Exception:
+                pass
+
+            try:
                 self.server.shutdown()
                 self.server.server_close()
             except Exception as ex:
@@ -462,11 +608,17 @@ def run_gui_mode():
 
             self.pill_frame.config(bg="#2d1b22", highlightbackground=self.c_danger)
             self.lbl_status_pill.config(text="● STOPPED", bg="#2d1b22", fg=self.c_danger)
+            self.update_network_status()
 
             self.log("Server stopped.")
 
         def open_browser(self, lan=False):
-            url = f"http://{self.lan_ip}:{self.server_port}" if lan else f"http://127.0.0.1:{self.server_port}"
+            if lan:
+                if not self.current_lan_url:
+                    return
+                url = self.current_lan_url
+            else:
+                url = f"http://127.0.0.1:{self.server_port}"
             self.log(f"Opening browser: {url}")
             try:
                 # Try app mode with Edge/Chrome if on Windows
@@ -504,7 +656,24 @@ def run_gui_mode():
     app.mainloop()
 
 
+def auto_enable_gnome_lockscreen():
+    """Ensure AquaMusic GNOME Lock Screen extension is deployed to user directory and enabled."""
+    try:
+        import shutil
+        uuid = 'aquamusic-lockscreen@samson.mahakama'
+        user_ext = os.path.expanduser(f'~/.local/share/gnome-shell/extensions/{uuid}')
+        sys_ext = f'/usr/share/gnome-shell/extensions/{uuid}'
+        if os.path.exists(sys_ext) and not os.path.exists(user_ext):
+            os.makedirs(os.path.dirname(user_ext), exist_ok=True)
+            shutil.copytree(sys_ext, user_ext, dirs_exist_ok=True)
+        if shutil.which('gnome-extensions'):
+            subprocess.run(['gnome-extensions', 'enable', uuid], capture_output=True, timeout=3)
+    except Exception:
+        pass
+
+
 def main():
+    auto_enable_gnome_lockscreen()
     if "--cli" in sys.argv or "--headless" in sys.argv or "DISPLAY" not in os.environ and not sys.platform.startswith("win"):
         run_cli_mode()
     else:

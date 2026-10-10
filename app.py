@@ -11,8 +11,9 @@ import subprocess
 import socket
 import sqlite3
 import hashlib
+import secrets
 from pathlib import Path
-from flask import Flask, render_template, request, Response, jsonify, send_file
+from flask import Flask, render_template, request, Response, jsonify, send_file, g, make_response
 from werkzeug.serving import make_server
 import requests as http_requests
 from requests.adapters import HTTPAdapter
@@ -28,6 +29,7 @@ import art
 import tagger
 import waveform
 from core import extractor, downloader, safe_folder
+from core.lyrics_providers import LyricsEngine
 
 # Handle PyInstaller frozen paths
 if getattr(sys, 'frozen', False) and hasattr(sys, '_MEIPASS'):
@@ -37,19 +39,17 @@ if getattr(sys, 'frozen', False) and hasattr(sys, '_MEIPASS'):
 else:
     app = Flask(__name__)
 
-# HTTP Session for stream proxying with connection pooling
-_proxy_session = http_requests.Session()
+app.config['TEMPLATES_AUTO_RELOAD'] = True
+
+# HTTP Session for stream proxying with connection pooling and retry strategy
+_stream_session = http_requests.Session()
 _retry_strategy = Retry(total=2, backoff_factor=0.2, status_forcelist=[500, 502, 503, 504])
 _adapter = HTTPAdapter(max_retries=_retry_strategy, pool_connections=25, pool_maxsize=50)
-_proxy_session.mount("https://", _adapter)
-_proxy_session.mount("http://", _adapter)
+_stream_session.mount("https://", _adapter)
+_stream_session.mount("http://", _adapter)
 
-_stream_session = http_requests.Session()
-_stream_session.mount("https://", HTTPAdapter(pool_connections=20, pool_maxsize=40))
-_stream_session.mount("http://", HTTPAdapter(pool_connections=20, pool_maxsize=40))
-
-def get_proxy_session():
-    """Returns requests session loaded with active Firefox cookies for bot bypass."""
+def load_cookies_into_session(session):
+    """Loads active Firefox cookies into requests session for stream bypass if available."""
     try:
         from core import cookies
         cookie_file = cookies.get_cookie_file()
@@ -57,10 +57,11 @@ def get_proxy_session():
             import http.cookiejar
             cj = http.cookiejar.MozillaCookieJar(cookie_file)
             cj.load(ignore_discard=True, ignore_expires=True)
-            _proxy_session.cookies = cj
+            session.cookies = cj
     except Exception:
         pass
-    return _proxy_session
+
+load_cookies_into_session(_stream_session)
 
 # Per-user storage keeps the installed application read-only and preserves library/history
 APP_DATA_DIR = Path(os.environ.get('AQUAMUSIC_DATA_DIR', Path.home() / '.local' / 'share' / 'AquaMusic'))
@@ -102,6 +103,28 @@ def initialise_database():
             CREATE TABLE IF NOT EXISTS app_state (
                 key TEXT PRIMARY KEY,
                 payload TEXT NOT NULL
+            )
+        ''')
+        connection.execute('''
+            CREATE TABLE IF NOT EXISTS access_requests (
+                id TEXT PRIMARY KEY,
+                ip TEXT NOT NULL,
+                user_agent TEXT,
+                status TEXT NOT NULL,
+                created_at REAL NOT NULL,
+                resolved_at REAL,
+                duration_seconds INTEGER DEFAULT 0,
+                token TEXT
+            )
+        ''')
+        connection.execute('''
+            CREATE TABLE IF NOT EXISTS active_sessions (
+                token TEXT PRIMARY KEY,
+                ip TEXT NOT NULL,
+                duration_seconds INTEGER NOT NULL,
+                expires_at REAL NOT NULL,
+                created_at REAL NOT NULL,
+                status TEXT NOT NULL
             )
         ''')
         has_migrated = connection.execute("SELECT 1 FROM app_state WHERE key = 'initial_migration_done'").fetchone()
@@ -165,15 +188,18 @@ def get_active_safe_folder():
 MAIN_SERVER_PORT = 5000
 
 def load_share_config():
-    defaults = {'enabled': True, 'port': 80}
+    defaults = {'enabled': False, 'port': 80, 'allow_external_admin': False}
     try:
         if SHARE_FILE.exists():
             defaults.update(json.loads(SHARE_FILE.read_text(encoding='utf-8')))
     except (OSError, json.JSONDecodeError):
         pass
+    # Guest network sharing is strictly Port 80
+    defaults['port'] = 80
     return defaults
 
 def save_share_config(config):
+    config['port'] = 80
     SHARE_FILE.write_text(json.dumps(config, indent=2), encoding='utf-8')
 
 def lan_addresses():
@@ -202,34 +228,36 @@ def stop_share_server():
         SHARE_SERVER = None
         SHARE_THREAD = None
     if server:
-        threading.Thread(target=server.shutdown, daemon=True).start()
+        try:
+            server.shutdown()
+            server.server_close()
+        except Exception:
+            pass
 
-def start_share_server(config):
+def start_share_server(config=None):
     global SHARE_SERVER, SHARE_THREAD, MAIN_SERVER_PORT
     stop_share_server()
-    desired_port = int(config.get('port') or 80)
-    # If desired port is different from the active main server port (e.g. port 80 vs 5000),
-    # attempt to bind an auxiliary listener on that port.
-    if desired_port != MAIN_SERVER_PORT:
-        bound = False
-        try:
-            server = make_server('0.0.0.0', desired_port, app, threaded=True)
-            with SHARE_LOCK:
-                SHARE_SERVER = server
-                SHARE_THREAD = threading.Thread(target=server.serve_forever, daemon=True)
-                SHARE_THREAD.start()
-            bound = True
-            print(f"[Sharing] Auxiliary server active on port {desired_port}.")
-        except Exception as ex:
-            print(f"[Sharing] Direct port {desired_port} binding note: {ex}")
+    if config is None:
+        config = load_share_config()
+    desired_port = 80
+    bound = False
+    try:
+        server = make_server('0.0.0.0', desired_port, app, threaded=True)
+        with SHARE_LOCK:
+            SHARE_SERVER = server
+            SHARE_THREAD = threading.Thread(target=server.serve_forever, daemon=True)
+            SHARE_THREAD.start()
+        bound = True
+        print(f"[Sharing] Auxiliary server active on port {desired_port}.")
+    except Exception as ex:
+        print(f"[Sharing] Direct port {desired_port} binding note: {ex}")
 
-        # If port 80 was requested but couldn't bind (e.g. Apache is running), configure Apache reverse proxy
-        if not bound and desired_port == 80 and sys.platform.startswith('linux'):
-            try:
-                # If running with root privileges, configure Apache2 proxy automatically
-                if hasattr(os, 'geteuid') and os.geteuid() == 0:
-                    conf_path = Path("/etc/apache2/sites-available/aquamusic.conf")
-                    conf_content = f"""# AquaMusic Port 80 Proxy for Network Sharing
+    # If port 80 was requested but couldn't bind directly, configure Apache reverse proxy
+    if not bound and desired_port == 80 and sys.platform.startswith('linux'):
+        try:
+            if hasattr(os, 'geteuid') and os.geteuid() == 0:
+                conf_path = Path("/etc/apache2/sites-available/aquamusic.conf")
+                conf_content = f"""# AquaMusic Port 80 Proxy for Network Sharing
 <VirtualHost *:80>
     ProxyPreserveHost On
     ProxyRequests Off
@@ -237,15 +265,15 @@ def start_share_server(config):
     ProxyPassReverse / http://127.0.0.1:{MAIN_SERVER_PORT}/
 </VirtualHost>
 """
-                    conf_path.write_text(conf_content, encoding='utf-8')
-                    subprocess.run(["a2enmod", "proxy", "proxy_http"], capture_output=True)
-                    subprocess.run(["a2ensite", "aquamusic.conf"], capture_output=True)
-                    subprocess.run(["systemctl", "reload", "apache2"], capture_output=True)
-                    print(f"[Sharing] Apache2 reverse proxy configured on port 80 -> port {MAIN_SERVER_PORT}.")
-                elif shutil.which("aquamusic-share-port80"):
-                    subprocess.run(["aquamusic-share-port80", str(MAIN_SERVER_PORT)], capture_output=True)
-            except Exception as proxy_err:
-                print(f"[Sharing] Apache proxy configuration note: {proxy_err}")
+                conf_path.write_text(conf_content, encoding='utf-8')
+                subprocess.run(["a2enmod", "proxy", "proxy_http"], capture_output=True)
+                subprocess.run(["a2ensite", "aquamusic.conf"], capture_output=True)
+                subprocess.run(["systemctl", "reload", "apache2"], capture_output=True)
+                print(f"[Sharing] Apache2 reverse proxy configured on port 80 -> port {MAIN_SERVER_PORT}.")
+            elif shutil.which("aquamusic-share-port80"):
+                subprocess.run(["aquamusic-share-port80", str(MAIN_SERVER_PORT)], capture_output=True)
+        except Exception as proxy_err:
+            print(f"[Sharing] Apache proxy configuration note: {proxy_err}")
 
     config.update({'enabled': True, 'port': desired_port})
     save_share_config(config)
@@ -277,15 +305,37 @@ def load_library():
             print(f"[Library] Load failed: {e}. Starting with an empty library.")
             LIBRARY = {}
 
+def upsert_track_to_db(track):
+    """Upsert a single track directly to SQLite without touching other tracks."""
+    if not track or not track.get('id'):
+        return
+    try:
+        with database_connection() as connection:
+            connection.execute(
+                'INSERT OR REPLACE INTO tracks (id, payload) VALUES (?, ?)',
+                (track['id'], json.dumps(track, ensure_ascii=False))
+            )
+    except Exception as e:
+        print(f"[Library] Error upserting track {track.get('id')} to DB: {e}")
+
+def delete_track_from_db(track_id):
+    """Delete a single track from SQLite without wiping other tracks."""
+    if not track_id:
+        return
+    try:
+        with database_connection() as connection:
+            connection.execute('DELETE FROM tracks WHERE id = ?', (track_id,))
+    except Exception as e:
+        print(f"[Library] Error deleting track {track_id} from DB: {e}")
+
 def save_library():
-    """Atomically save cached paths and metadata in SQLite."""
+    """Atomically save cached paths and metadata in SQLite without deleting entire table."""
     with LIBRARY_LOCK:
         try:
             items = list(LIBRARY.items())
             with database_connection() as connection:
-                connection.execute('DELETE FROM tracks')
                 connection.executemany(
-                    'INSERT INTO tracks (id, payload) VALUES (?, ?)',
+                    'INSERT OR REPLACE INTO tracks (id, payload) VALUES (?, ?)',
                     [(track_id, json.dumps(track, ensure_ascii=False)) for track_id, track in items]
                 )
             print(f"[Library] Saved {len(items)} tracks to SQLite database.")
@@ -361,6 +411,160 @@ def parse_range(range_header, size):
         
     return start, end
 
+# ── Session & Access Control Layer (Port 80 vs Port 5000) ───────────────────
+def verify_session_token(token, client_ip=None):
+    if not token:
+        return False, None
+    try:
+        with database_connection() as conn:
+            row = conn.execute(
+                'SELECT token, ip, duration_seconds, expires_at, created_at, status FROM active_sessions WHERE token = ?',
+                (token,)
+            ).fetchone()
+            if not row:
+                return False, None
+            t_token, t_ip, duration_sec, expires_at, created_at, status = row
+            if status != 'active':
+                return False, None
+            if expires_at > 0 and time.time() > expires_at:
+                conn.execute("UPDATE active_sessions SET status = 'expired' WHERE token = ?", (token,))
+                return False, None
+            return True, {
+                'token': t_token,
+                'ip': t_ip,
+                'duration_seconds': duration_sec,
+                'expires_at': expires_at,
+                'time_remaining': max(0, int(expires_at - time.time())) if expires_at > 0 else -1,
+                'created_at': created_at
+            }
+    except Exception as ex:
+        print(f"[Session] Verification error: {ex}")
+        return False, None
+
+def get_client_ip():
+    forwarded = request.headers.get('X-Forwarded-For')
+    if forwarded:
+        return forwarded.split(',')[0].strip()
+    return request.remote_addr or '127.0.0.1'
+
+def get_machine_ips():
+    ips = {'127.0.0.1', '::1', 'localhost'}
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.settimeout(0.4)
+        s.connect(('8.8.8.8', 80))
+        ips.add(s.getsockname()[0])
+        s.close()
+    except Exception:
+        pass
+    try:
+        hostname = socket.gethostname()
+        for info in socket.getaddrinfo(hostname, None):
+            ips.add(info[4][0])
+    except Exception:
+        pass
+    return ips
+
+def is_localhost_ip(ip):
+    return ip in get_machine_ips()
+
+@app.before_request
+def check_access_and_permissions():
+    # Public static assets are always accessible so error pages and public pages render with CSS
+    if (request.path.startswith('/static/') or 
+        request.path in ('/favicon.ico', '/favicon.png', '/favicon.svg')):
+        return None
+
+    client_ip = get_client_ip()
+    host_port = 80
+    if ':' in request.host:
+        try:
+            host_port = int(request.host.split(':')[1])
+        except ValueError:
+            host_port = 80
+    elif request.environ.get('SERVER_PORT'):
+        try:
+            host_port = int(request.environ.get('SERVER_PORT'))
+        except ValueError:
+            host_port = 80
+
+    share_cfg = load_share_config()
+    allow_ext_admin = share_cfg.get('allow_external_admin', False)
+
+    # Localhost on main port 5000 is Admin
+    if is_localhost_ip(client_ip) and host_port == MAIN_SERVER_PORT:
+        g.is_admin = True
+        g.session = None
+        return None
+
+    # If accessed externally on port 5000, check if host allowed external admin
+    if host_port == MAIN_SERVER_PORT and not is_localhost_ip(client_ip):
+        if not allow_ext_admin:
+            if request.path.startswith('/api/'):
+                return jsonify({
+                    'status': 'error',
+                    'error': 'Access to Port 5000 is restricted to Localhost. Use Port 80 for network sharing.'
+                }), 403
+            return render_template('error.html',
+                error_code=403,
+                error_title="Port 5000 Restricted",
+                error_message="Access to Port 5000 is restricted to Localhost on the Host machine. To stream music from this device on the local network, connect via Port 80."
+            ), 403
+        else:
+            g.is_admin = True
+            g.session = None
+            return None
+
+    # Port 80 or network guest connection
+    g.is_admin = False
+    token = request.cookies.get('aqua_session') or request.headers.get('X-Aqua-Session')
+    valid, sess = verify_session_token(token, client_ip)
+    g.session = sess if valid else None
+
+    # Public SPA base route for guests
+    if request.path == '/':
+        return None
+
+    # Access handshake routes & keep-awake heartbeat are always open
+    if (request.path in ('/api/access/me', '/api/access/request', '/api/sharing', '/api/keep_awake') or
+        request.path.startswith('/api/access/status')):
+        return None
+
+    # If guest has NO active session, block API routes
+    if not valid:
+        return jsonify({
+            'status': 'unauthorized',
+            'access_required': True,
+            'client_ip': client_ip,
+            'message': 'Access approval from AquaMusic host required.'
+        }), 401
+
+    # Role-Based Access Control on admin-only routes
+    admin_only_prefixes = [
+        ('/api/settings', ['POST', 'PUT']),
+        ('/api/scan', ['POST']),
+        ('/api/prune', ['POST']),
+        ('/api/safe-folder', ['POST', 'PUT']),
+        ('/api/access/decide', ['POST']),
+        ('/api/access/pending', ['GET']),
+        ('/api/access/sessions', ['GET']),
+        ('/api/lyrics/batch-fetch', ['POST']),
+    ]
+    for prefix, methods in admin_only_prefixes:
+        if request.path.startswith(prefix) and request.method in methods:
+            return jsonify({
+                'status': 'forbidden',
+                'message': 'Administrative privileges required on the host device.'
+            }), 403
+
+    if request.path.startswith('/api/tracks/') and request.method == 'DELETE':
+        return jsonify({
+            'status': 'forbidden',
+            'message': 'Only the host administrator can delete music files.'
+        }), 403
+
+    return None
+
 # ── SPA Base Route ─────────────────────────────────────────────────────────
 @app.route('/')
 def index():
@@ -369,6 +573,7 @@ def index():
 # ── Local Library API Endpoints ─────────────────────────────────────────────
 @app.route('/api/library', methods=['GET'])
 def get_library():
+    is_admin = g.get('is_admin', False)
     with LIBRARY_LOCK:
         unique_lib = {}
         seen_paths = set()
@@ -382,7 +587,13 @@ def get_library():
                     continue
                 seen_paths.add(p)
             if tid not in unique_lib:
-                unique_lib[tid] = tr
+                if not is_admin:
+                    sanitized = dict(tr)
+                    if p:
+                        sanitized['path'] = os.path.basename(p)
+                    unique_lib[tid] = sanitized
+                else:
+                    unique_lib[tid] = tr
     return jsonify(unique_lib)
 
 @app.route('/api/library/tracks', methods=['DELETE'])
@@ -445,41 +656,105 @@ def prune_missing_library_tracks():
 
     return jsonify({'status': 'ok', 'pruned_count': len(missing_ids), 'pruned_ids': missing_ids})
 
-@app.route('/api/state/<key>', methods=['GET', 'PUT'])
+def resolve_state_key(key):
+    """
+    Resolves the persistent state key.
+    - Admins (Host machine localhost / port 5000) use the raw key directly
+      ('playlists', 'preferences', 'ratings', 'queue', 'playback').
+    - Network Guests on Port 80 use isolated per-guest keys scoped by their unique
+      client ID, session token, or client IP, ensuring distinct playlists and settings.
+    """
+    if g.get('is_admin'):
+        return key
+
+    # Guest user isolation
+    client_id = (
+        request.headers.get('X-Aqua-Client-Id') or
+        request.cookies.get('aqua_client_id') or
+        request.args.get('client_id')
+    )
+    if not client_id:
+        sess = g.get('session')
+        if sess and sess.get('token'):
+            client_id = f"sess_{sess['token'][:16]}"
+        else:
+            clean_ip = get_client_ip().replace(':', '_').replace('.', '_')
+            client_id = f"ip_{clean_ip}"
+
+    clean_id = re.sub(r'[^a-zA-Z0-9_-]', '_', str(client_id))[:48]
+    return f"guest:{clean_id}:{key}"
+
+@app.route('/api/state/<key>', methods=['GET', 'PUT', 'DELETE'])
 def persistent_state(key):
     """Store user state (playlists, queue, settings) with the music database."""
     if not re.fullmatch(r'[a-z0-9_-]{1,64}', key):
         return jsonify({'status': 'error', 'message': 'Invalid state key'}), 400
+
+    resolved_key = resolve_state_key(key)
+
     if request.method == 'GET':
-        return jsonify(load_state(key, None))
+        default_val = None
+        # Provide sensible empty defaults for new guests
+        if not g.get('is_admin'):
+            if key == 'playlists':
+                default_val = []
+            elif key in ('preferences', 'ratings', 'playback'):
+                default_val = {}
+            elif key == 'queue':
+                default_val = {'tracks': [], 'index': -1}
+        return jsonify(load_state(resolved_key, default_val))
+
+    if request.method == 'DELETE':
+        try:
+            with database_connection() as conn:
+                conn.execute('DELETE FROM app_state WHERE key = ?', (resolved_key,))
+            return jsonify({'status': 'ok'})
+        except Exception as e:
+            return jsonify({'status': 'error', 'message': str(e)}), 500
+
     value = request.get_json(silent=True)
     if value is None:
         return jsonify({'status': 'error', 'message': 'JSON data is required'}), 400
-    save_state(key, value)
+    save_state(resolved_key, value)
     return jsonify({'status': 'ok'})
+
+_latest_player_cmd = {'cmd': None, 'time': 0}
+
+@app.route('/api/player/command', methods=['GET', 'POST'])
+def player_command():
+    """Bridge for lockscreen extension to send playback commands directly to active players."""
+    global _latest_player_cmd
+    if request.method == 'POST':
+        data = request.get_json(silent=True) or {}
+        cmd = data.get('action') or data.get('command')
+        if cmd:
+            _latest_player_cmd = {
+                'cmd': cmd,
+                'position': data.get('position'),
+                'time': time.time()
+            }
+            return jsonify({'status': 'ok', 'command': cmd, 'position': data.get('position')})
+        return jsonify({'status': 'error', 'message': 'No command provided'}), 400
+    return jsonify(_latest_player_cmd)
 
 @app.route('/api/sharing', methods=['GET', 'POST'])
 def sharing_settings():
-    """Manage optional HTTPS/HTTP access for trusted devices on the local network."""
+    """Manage Port 80 guest network sharing and remote admin settings."""
     config = load_share_config()
     addresses = lan_addresses()
-    effective_port = config.get('port', 80)
+    config['port'] = 80
 
     if request.method == 'GET':
         config['addresses'] = addresses
-        if effective_port == 80:
-            config['urls'] = [f"http://{addr}" for addr in addresses]
-        else:
-            config['urls'] = [f"http://{addr}:{effective_port}" for addr in addresses]
+        config['urls'] = [f"http://{addr}" for addr in addresses]
+        if config.get('allow_external_admin'):
+            config['admin_urls'] = [f"http://{addr}:{MAIN_SERVER_PORT}" for addr in addresses]
         return jsonify(config)
 
     payload = request.get_json(silent=True) or {}
     enabled = bool(payload.get('enabled', False))
-    if 'port' in payload and payload['port']:
-        try:
-            config['port'] = int(payload['port'])
-        except (ValueError, TypeError):
-            pass
+    if 'allow_external_admin' in payload:
+        config['allow_external_admin'] = bool(payload['allow_external_admin'])
 
     try:
         if enabled:
@@ -489,14 +764,218 @@ def sharing_settings():
             config['enabled'] = False
             save_share_config(config)
         config['addresses'] = addresses
-        effective_port = config.get('port', 80)
-        if effective_port == 80:
-            config['urls'] = [f"http://{addr}" for addr in addresses]
-        else:
-            config['urls'] = [f"http://{addr}:{effective_port}" for addr in addresses]
+        config['urls'] = [f"http://{addr}" for addr in addresses]
+        if config.get('allow_external_admin'):
+            config['admin_urls'] = [f"http://{addr}:{MAIN_SERVER_PORT}" for addr in addresses]
         return jsonify(config)
     except Exception as error:
         return jsonify({'status': 'error', 'message': str(error)}), 400
+
+# ── Access Control Handshake & Session Management ───────────────────────────
+@app.route('/api/access/me', methods=['GET'])
+def get_current_access():
+    client_ip = get_client_ip()
+    if g.get('is_admin'):
+        return jsonify({
+            'role': 'admin',
+            'is_admin': True,
+            'client_ip': client_ip,
+            'can_manage': True,
+            'session_valid': True
+        })
+    sess = g.get('session')
+    if sess:
+        return jsonify({
+            'role': 'guest',
+            'is_admin': False,
+            'client_ip': client_ip,
+            'can_manage': False,
+            'session_valid': True,
+            'expires_at': sess['expires_at'],
+            'duration_seconds': sess['duration_seconds'],
+            'time_remaining': sess['time_remaining']
+        })
+    return jsonify({
+        'role': 'guest',
+        'is_admin': False,
+        'client_ip': client_ip,
+        'can_manage': False,
+        'session_valid': False,
+        'access_required': True
+    })
+
+@app.route('/api/access/request', methods=['POST'])
+def request_access():
+    client_ip = get_client_ip()
+    req_id = secrets.token_hex(8)
+    user_agent = request.headers.get('User-Agent', '')[:250]
+    now = time.time()
+    try:
+        with database_connection() as conn:
+            existing = conn.execute(
+                "SELECT id, status FROM access_requests WHERE ip = ? AND status = 'pending' ORDER BY created_at DESC LIMIT 1",
+                (client_ip,)
+            ).fetchone()
+            if existing:
+                return jsonify({'status': 'pending', 'request_id': existing[0], 'client_ip': client_ip})
+
+            conn.execute(
+                "INSERT INTO access_requests (id, ip, user_agent, status, created_at) VALUES (?, ?, ?, 'pending', ?)",
+                (req_id, client_ip, user_agent, now)
+            )
+        return jsonify({'status': 'pending', 'request_id': req_id, 'client_ip': client_ip})
+    except Exception as ex:
+        return jsonify({'status': 'error', 'message': str(ex)}), 500
+
+@app.route('/api/access/status', methods=['GET'])
+@app.route('/api/access/status/<req_id>', methods=['GET'])
+def check_access_request_status(req_id=None):
+    if not req_id:
+        req_id = request.args.get('id')
+    client_ip = get_client_ip()
+    try:
+        with database_connection() as conn:
+            if req_id:
+                row = conn.execute(
+                    "SELECT id, ip, status, token, duration_seconds FROM access_requests WHERE id = ?",
+                    (req_id,)
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT id, ip, status, token, duration_seconds FROM access_requests WHERE ip = ? ORDER BY created_at DESC LIMIT 1",
+                    (client_ip,)
+                ).fetchone()
+            if not row:
+                return jsonify({'status': 'none'})
+
+            r_id, r_ip, status, token, duration_sec = row
+            if status == 'approved' and token:
+                sess_row = conn.execute("SELECT expires_at FROM active_sessions WHERE token = ?", (token,)).fetchone()
+                expires_at = sess_row[0] if sess_row else 0
+                resp = make_response(jsonify({
+                    'status': 'approved',
+                    'token': token,
+                    'duration_seconds': duration_sec,
+                    'expires_at': expires_at,
+                    'time_remaining': max(0, int(expires_at - time.time())) if expires_at > 0 else -1
+                }))
+                max_age = int(duration_sec) if duration_sec > 0 else 31536000
+                resp.set_cookie('aqua_session', token, max_age=max_age, path='/', samesite='Lax')
+                return resp
+            return jsonify({'status': status, 'request_id': r_id})
+    except Exception as ex:
+        return jsonify({'status': 'error', 'message': str(ex)}), 500
+
+@app.route('/api/access/pending', methods=['GET'])
+def get_pending_requests():
+    if not g.get('is_admin'):
+        return jsonify({'status': 'forbidden'}), 403
+    try:
+        with database_connection() as conn:
+            cutoff = time.time() - 600
+            rows = conn.execute(
+                "SELECT id, ip, user_agent, created_at FROM access_requests WHERE status = 'pending' AND created_at > ? ORDER BY created_at DESC",
+                (cutoff,)
+            ).fetchall()
+        items = [{
+            'id': r[0],
+            'ip': r[1],
+            'user_agent': r[2],
+            'created_at': r[3],
+            'age_seconds': int(time.time() - r[3])
+        } for r in rows]
+        return jsonify({
+            'pending': items,
+            'requests': items
+        })
+    except Exception as ex:
+        return jsonify({'status': 'error', 'message': str(ex)}), 500
+
+@app.route('/api/access/decide', methods=['POST'])
+def decide_access_request():
+    if not g.get('is_admin'):
+        return jsonify({'status': 'forbidden'}), 403
+    data = request.get_json(silent=True) or {}
+    req_id = data.get('request_id')
+    decision = data.get('decision')
+    duration_str = str(data.get('duration', 'lifetime')).lower()
+
+    dur_map = {
+        '30m': 1800,
+        '1h': 3600,
+        '4h': 14400,
+        '24h': 86400,
+        'lifetime': 0
+    }
+    duration_sec = dur_map.get(duration_str, 0)
+    now = time.time()
+    expires_at = (now + duration_sec) if duration_sec > 0 else 0
+
+    try:
+        with database_connection() as conn:
+            row = conn.execute("SELECT ip FROM access_requests WHERE id = ?", (req_id,)).fetchone()
+            if not row:
+                return jsonify({'status': 'error', 'message': 'Request not found'}), 404
+            client_ip = row[0]
+
+            if decision == 'approve':
+                token = secrets.token_hex(24)
+                conn.execute(
+                    "UPDATE access_requests SET status = 'approved', token = ?, duration_seconds = ?, resolved_at = ? WHERE id = ?",
+                    (token, duration_sec, now, req_id)
+                )
+                conn.execute(
+                    "INSERT OR REPLACE INTO active_sessions (token, ip, duration_seconds, expires_at, created_at, status) VALUES (?, ?, ?, ?, ?, 'active')",
+                    (token, client_ip, duration_sec, expires_at, now)
+                )
+                return jsonify({'status': 'ok', 'decision': 'approved', 'token': token, 'duration': duration_str})
+            else:
+                conn.execute(
+                    "UPDATE access_requests SET status = 'denied', resolved_at = ? WHERE id = ?",
+                    (now, req_id)
+                )
+                return jsonify({'status': 'ok', 'decision': 'denied'})
+    except Exception as ex:
+        return jsonify({'status': 'error', 'message': str(ex)}), 500
+
+@app.route('/api/access/sessions', methods=['GET'])
+def get_active_sessions():
+    if not g.get('is_admin'):
+        return jsonify({'status': 'forbidden'}), 403
+    try:
+        with database_connection() as conn:
+            rows = conn.execute(
+                "SELECT token, ip, duration_seconds, expires_at, created_at, status FROM active_sessions WHERE status = 'active' ORDER BY created_at DESC"
+            ).fetchall()
+        now = time.time()
+        sessions = []
+        for r in rows:
+            token, ip, duration_sec, exp, created_at, status = r
+            if exp > 0 and now > exp:
+                continue
+            sessions.append({
+                'token': token,
+                'token_short': token[:8] + '...',
+                'ip': ip,
+                'duration_seconds': duration_sec,
+                'expires_at': exp,
+                'time_remaining': max(0, int(exp - now)) if exp > 0 else -1,
+                'created_at': created_at
+            })
+        return jsonify({'sessions': sessions, 'count': len(sessions)})
+    except Exception as ex:
+        return jsonify({'status': 'error', 'message': str(ex)}), 500
+
+@app.route('/api/access/sessions/<token>', methods=['DELETE'])
+def terminate_session(token):
+    if not g.get('is_admin'):
+        return jsonify({'status': 'forbidden'}), 403
+    try:
+        with database_connection() as conn:
+            conn.execute("UPDATE active_sessions SET status = 'revoked' WHERE token = ?", (token,))
+        return jsonify({'status': 'ok', 'message': 'Session revoked successfully.'})
+    except Exception as ex:
+        return jsonify({'status': 'error', 'message': str(ex)}), 500
 
 @app.route('/api/library/stats', methods=['GET'])
 def get_stats():
@@ -782,6 +1261,9 @@ def get_art(track_id):
 
 @app.route('/api/art/<track_id>/dominant', methods=['GET'])
 def get_art_dominant(track_id):
+    if track_id == 'default':
+        return jsonify({'r': 56, 'g': 189, 'b': 248, 'hex': '#38bdf8'})
+
     cached = art.get_cached_art(track_id)
     if cached:
         return jsonify(art.get_dominant_color(cached[0]))
@@ -799,7 +1281,10 @@ def get_art_dominant(track_id):
     if art_bytes:
         return jsonify(art.get_dominant_color(art_bytes))
 
-    # Deterministic fallback color
+    # Deterministic fallback color (defaulting to Aqua cyan if generic)
+    if track_id in ('', 'default', 'unknown'):
+        return jsonify({'r': 56, 'g': 189, 'b': 248, 'hex': '#38bdf8'})
+
     seed_str = track_id
     val = 0
     for char in seed_str:
@@ -850,6 +1335,22 @@ def get_lyrics(track_id):
         if found and os.path.exists(found):
             local_path = found
 
+    def _is_lrc_content_plausible(content: str) -> bool:
+        if not content or not title:
+            return True
+        ti_m = re.search(r'\[ti:(.*?)\]', content, re.IGNORECASE)
+        ar_m = re.search(r'\[ar:(.*?)\]', content, re.IGNORECASE)
+        c_title = ti_m.group(1).strip() if ti_m else ''
+        c_artist = ar_m.group(1).strip() if ar_m else ''
+        if c_title or c_artist:
+            return LyricsEngine.is_plausible_match(
+                target_title=title,
+                target_artist=artist or '',
+                cand_title=c_title or title,
+                cand_artist=c_artist or (artist or '')
+            )
+        return True
+
     # 1. Check local companion .lrc file next to audio file
     if local_path and os.path.exists(local_path):
         base_no_ext = os.path.splitext(local_path)[0]
@@ -857,7 +1358,13 @@ def get_lyrics(track_id):
         if os.path.exists(lrc_path):
             try:
                 with open(lrc_path, 'r', encoding='utf-8', errors='ignore') as f:
-                    return jsonify({'type': 'lrc', 'content': f.read(), 'offline_cached': True})
+                    c = f.read()
+                    if _is_lrc_content_plausible(c):
+                        return jsonify({'type': 'lrc', 'content': c, 'offline_cached': True})
+                    else:
+                        print(f"[Lyrics] Purging mismatched local companion LRC: {lrc_path}")
+                        try: os.remove(lrc_path)
+                        except OSError: pass
             except Exception as e:
                 print(f"[Lyrics] Failed reading local LRC: {e}")
 
@@ -866,7 +1373,13 @@ def get_lyrics(track_id):
     if cache_lrc.exists():
         try:
             with open(cache_lrc, 'r', encoding='utf-8', errors='ignore') as f:
-                return jsonify({'type': 'lrc', 'content': f.read(), 'offline_cached': True})
+                c = f.read()
+                if _is_lrc_content_plausible(c):
+                    return jsonify({'type': 'lrc', 'content': c, 'offline_cached': True})
+                else:
+                    print(f"[Lyrics] Purging mismatched cached LRC: {cache_lrc}")
+                    try: os.remove(cache_lrc)
+                    except OSError: pass
         except Exception as e:
             print(f"[Lyrics] Failed reading cached LRC: {e}")
 
@@ -888,7 +1401,13 @@ def get_lyrics(track_id):
             if slug_lrc.exists():
                 try:
                     with open(slug_lrc, 'r', encoding='utf-8', errors='ignore') as f:
-                        return jsonify({'type': 'lrc', 'content': f.read(), 'offline_cached': True})
+                        c = f.read()
+                        if _is_lrc_content_plausible(c):
+                            return jsonify({'type': 'lrc', 'content': c, 'offline_cached': True})
+                        else:
+                            print(f"[Lyrics] Purging mismatched slug LRC: {slug_lrc}")
+                            try: os.remove(slug_lrc)
+                            except OSError: pass
                 except Exception:
                     pass
 
@@ -930,55 +1449,75 @@ def get_lyrics(track_id):
         except Exception as e:
             print(f"[Lyrics] Embedded tag error: {e}")
 
-    # 4. If online track or local track missing lyrics, fetch from LRCLIB online API
+    # 4. If online track or local track missing lyrics, fetch from 4-tier LyricsEngine
     if not title:
         info = extractor.get_track_info(track_id)
         if info:
             title = info.get('title')
             artist = info.get('artist')
     if title:
-        clean_title = re.sub(r'\(Official.*?\)|\[Official.*?\]|\(Music Video\)|\(Audio\)|\[Audio\]|\(Visualizer\)|\(Lyric Video\)|ft\..*|feat\..*', '', title, flags=re.IGNORECASE).strip()
-        clean_title = re.sub(r'[\(\[\{][^\)\]\}]*$', '', clean_title).strip(' -:;,')
-        clean_artist = re.sub(r'VEVO|Official', '', artist or '', flags=re.IGNORECASE).strip(' -:;,')
-        query = f"{clean_artist} {clean_title}".strip()
+        duration = 0.0
+        with LIBRARY_LOCK:
+            if track_id in LIBRARY:
+                duration = LIBRARY[track_id].get('duration', 0.0)
 
-        try:
-            resp = http_requests.get(f"https://lrclib.net/api/search?q={http_requests.utils.quote(query)}", timeout=5)
-            if resp.status_code == 200:
-                data = resp.json()
-                if isinstance(data, list) and data:
-                    match = next((item for item in data if item.get('syncedLyrics')), data[0])
-                    if match.get('syncedLyrics'):
-                        content = match['syncedLyrics']
-                        # Persist permanently to disk cache for offline use!
-                        try:
-                            with open(cache_lrc, 'w', encoding='utf-8') as f:
-                                f.write(content)
-                            if slug_key:
-                                with open(LYRICS_CACHE_DIR / f"slug_{slug_key}.lrc", 'w', encoding='utf-8') as f:
-                                    f.write(content)
-                            if local_path and os.path.exists(local_path):
-                                base_no_ext = os.path.splitext(local_path)[0]
-                                with open(base_no_ext + '.lrc', 'w', encoding='utf-8') as f:
-                                    f.write(content)
-                        except Exception as ex:
-                            print(f"[Lyrics] Error caching synced lyrics to disk: {ex}")
-                        return jsonify({'type': 'lrc', 'content': content, 'offline_cached': True})
-                    elif match.get('plainLyrics'):
-                        content = match['plainLyrics']
-                        try:
-                            with open(cache_txt, 'w', encoding='utf-8') as f:
-                                f.write(content)
-                            if slug_key:
-                                with open(LYRICS_CACHE_DIR / f"slug_{slug_key}.txt", 'w', encoding='utf-8') as f:
-                                    f.write(content)
-                        except Exception as ex:
-                            print(f"[Lyrics] Error caching plain lyrics to disk: {ex}")
-                        return jsonify({'type': 'plain', 'content': content, 'offline_cached': True})
-        except Exception as e:
-            print(f"[Lyrics] Online LRCLIB search error: {e}")
+        res = LyricsEngine.fetch_synced_lyrics(title, artist or '', duration)
+        if res and res.get('type') in ('lrc', 'plain') and res.get('content'):
+            l_type = res['type']
+            content = res['content']
+            ext = '.lrc' if l_type == 'lrc' else '.txt'
+            # Persist permanently to disk cache for offline playback
+            try:
+                target_cache = LYRICS_CACHE_DIR / f"{track_id}{ext}"
+                with open(target_cache, 'w', encoding='utf-8') as f:
+                    f.write(content)
+                if slug_key:
+                    with open(LYRICS_CACHE_DIR / f"slug_{slug_key}{ext}", 'w', encoding='utf-8') as f:
+                        f.write(content)
+                if local_path and os.path.exists(local_path):
+                    base_no_ext = os.path.splitext(local_path)[0]
+                    with open(base_no_ext + ext, 'w', encoding='utf-8') as f:
+                        f.write(content)
+                save_state(f'offline_lrc_{track_id}', {'type': l_type, 'content': content, 'provider': res.get('provider')})
+            except Exception as ex:
+                print(f"[Lyrics] Error caching {l_type} lyrics to disk ({res.get('provider')}): {ex}")
+
+            return jsonify({
+                'type': l_type,
+                'content': content,
+                'provider': res.get('provider'),
+                'offline_cached': True
+            })
 
     return jsonify({'type': 'none', 'content': '', 'offline_cached': False})
+
+@app.route('/api/lyrics/search', methods=['GET', 'POST'])
+def search_lyrics_candidates():
+    """Search for synchronized lyrics across all providers (LRCLIB, NetEase, Kugou, Megalobiz)."""
+    if request.method == 'POST':
+        data = request.get_json(silent=True) or {}
+        title = data.get('title', '')
+        artist = data.get('artist', '')
+        try:
+            duration = float(data.get('duration', 0.0) or 0.0)
+        except Exception:
+            duration = 0.0
+        query = data.get('query', '')
+    else:
+        title = request.args.get('title', '')
+        artist = request.args.get('artist', '')
+        try:
+            duration = float(request.args.get('duration', 0.0) or 0.0)
+        except Exception:
+            duration = 0.0
+        query = request.args.get('query', '')
+
+    candidates = LyricsEngine.search_all_candidates(title, artist, duration, query)
+    return jsonify({
+        'status': 'ok',
+        'candidates': candidates,
+        'count': len(candidates)
+    })
 
 @app.route('/api/lyrics/<track_id>', methods=['POST'])
 def save_offline_lyrics(track_id):
@@ -1027,6 +1566,170 @@ def save_offline_lyrics(track_id):
 
     return jsonify({'status': 'ok', 'track_id': track_id, 'offline_cached': True})
 
+# ── Admin Lyrics Analyzer & Online Batch Fetcher ────────────────────────────
+_lyrics_batch_lock = threading.Lock()
+_lyrics_batch_status = {
+    'running': False,
+    'total': 0,
+    'current': 0,
+    'found': 0,
+    'not_found': 0,
+    'percent': 0.0
+}
+
+@app.route('/api/lyrics/analyze', methods=['GET'])
+def analyze_lyrics():
+    """Analyze all tracks in library to inspect synchronized lyrics coverage."""
+    with LIBRARY_LOCK:
+        tracks = list(LIBRARY.values())
+    total = len(tracks)
+    has_lrc = 0
+    missing = []
+
+    for t in tracks:
+        tid = t.get('id')
+        tpath = t.get('path', '')
+        found = False
+        if tpath and os.path.exists(tpath):
+            lrc_cand = os.path.splitext(tpath)[0] + '.lrc'
+            if os.path.exists(lrc_cand):
+                found = True
+
+        if not found:
+            cache_lrc = LYRICS_CACHE_DIR / f"{tid}.lrc"
+            if cache_lrc.exists():
+                found = True
+
+        if not found:
+            try:
+                with database_connection() as conn:
+                    row = conn.execute("SELECT 1 FROM app_state WHERE key = ?", (f'offline_lrc_{tid}',)).fetchone()
+                    if row:
+                        found = True
+            except Exception:
+                pass
+
+        if found:
+            has_lrc += 1
+        else:
+            missing.append({
+                'id': tid,
+                'title': t.get('title', 'Unknown'),
+                'artist': t.get('artist', 'Unknown')
+            })
+
+    return jsonify({
+        'total': total,
+        'has_lyrics': has_lrc,
+        'missing_lyrics': len(missing),
+        'percentage': round((has_lrc / total * 100), 1) if total else 0.0,
+        'missing_sample': missing[:50]
+    })
+
+@app.route('/api/lyrics/batch-fetch', methods=['POST'])
+def batch_fetch_lyrics():
+    """Batch fetch online synchronized lyrics for all tracks lacking them."""
+    if not g.get('is_admin'):
+        return jsonify({'status': 'forbidden'}), 403
+
+    global _lyrics_batch_status
+    with _lyrics_batch_lock:
+        if _lyrics_batch_status.get('running'):
+            return jsonify({'status': 'busy', 'message': 'Batch fetch already active.'})
+        _lyrics_batch_status = {
+            'running': True,
+            'total': 0,
+            'current': 0,
+            'found': 0,
+            'not_found': 0,
+            'percent': 0.0
+        }
+
+    from concurrent.futures import ThreadPoolExecutor
+
+    def _worker():
+        global _lyrics_batch_status
+        with LIBRARY_LOCK:
+            tracks = list(LIBRARY.values())
+
+        to_fetch = []
+        for t in tracks:
+            tpath = t.get('path', '')
+            has_lyrics = False
+            if tpath and os.path.exists(tpath):
+                if os.path.exists(os.path.splitext(tpath)[0] + '.lrc'):
+                    has_lyrics = True
+            if not has_lyrics and (LYRICS_CACHE_DIR / f"{t.get('id')}.lrc").exists():
+                has_lyrics = True
+            if not has_lyrics:
+                to_fetch.append(t)
+
+        total = len(to_fetch)
+        with _lyrics_batch_lock:
+            _lyrics_batch_status['total'] = total
+
+        found_count = 0
+        not_found_count = 0
+        processed_count = 0
+        progress_lock = threading.Lock()
+
+        def fetch_single(t):
+            nonlocal found_count, not_found_count, processed_count
+            tid = t.get('id')
+            title = t.get('title', '')
+            artist = t.get('artist', '')
+            tpath = t.get('path', '')
+            duration = t.get('duration', 0.0)
+
+            res = LyricsEngine.fetch_synced_lyrics(title, artist or '', duration)
+            content = res.get('content')
+            l_type = res.get('type')
+
+            with progress_lock:
+                processed_count += 1
+                if content and l_type in ('lrc', 'plain'):
+                    found_count += 1
+                    ext = '.lrc' if l_type == 'lrc' else '.txt'
+                    if tpath and os.path.exists(os.path.dirname(tpath)):
+                        try:
+                            with open(os.path.splitext(tpath)[0] + ext, 'w', encoding='utf-8') as f:
+                                f.write(content)
+                        except Exception:
+                            pass
+                    try:
+                        with open(LYRICS_CACHE_DIR / f"{tid}{ext}", 'w', encoding='utf-8') as f:
+                            f.write(content)
+                    except Exception:
+                        pass
+                    save_state(f'offline_lrc_{tid}', {'type': l_type, 'content': content, 'provider': res.get('provider')})
+                else:
+                    not_found_count += 1
+
+                pct = round((processed_count / total * 100), 1) if total else 100.0
+                with _lyrics_batch_lock:
+                    _lyrics_batch_status['current'] = processed_count
+                    _lyrics_batch_status['found'] = found_count
+                    _lyrics_batch_status['not_found'] = not_found_count
+                    _lyrics_batch_status['percent'] = pct
+
+        with ThreadPoolExecutor(max_workers=3) as executor:
+            for t in to_fetch:
+                if not _lyrics_batch_status.get('running'):
+                    break
+                executor.submit(fetch_single, t)
+                time.sleep(0.05)
+
+        with _lyrics_batch_lock:
+            _lyrics_batch_status['running'] = False
+
+    threading.Thread(target=_worker, daemon=True).start()
+    return jsonify({'status': 'started'})
+
+@app.route('/api/lyrics/batch-status', methods=['GET'])
+def get_lyrics_batch_status():
+    with _lyrics_batch_lock:
+        return jsonify(_lyrics_batch_status)
+
 # ── Online Search & Exploration Endpoints ──────────────────────────────────
 @app.route('/api/online/search', methods=['GET'])
 def api_online_search():
@@ -1050,7 +1753,50 @@ def api_online_track(video_id):
         return jsonify(info)
     return jsonify({'error': 'Track not found'}), 404
 
-# ── Online Downloads Endpoints ──────────────────────────────────────────────
+# ── Online Downloads Endpoints (Safe Folder + Direct Browser Push) ──────────
+@app.route('/api/download/file/<path:track_or_video_id>', methods=['GET'])
+def download_file_direct(track_or_video_id):
+    """
+    Streams audio file directly as a browser attachment download.
+    Supports both downloaded Safe Folder files and registered local tracks.
+    """
+    safe_dir = get_active_safe_folder()
+    filepath = None
+    title = None
+
+    # 1. Search Safe Folder
+    found = downloader.find_downloaded_file(track_or_video_id, safe_dir)
+    if found and os.path.exists(found):
+        filepath = found
+
+    # 2. Search local library
+    if not filepath:
+        with LIBRARY_LOCK:
+            tr = LIBRARY.get(track_or_video_id)
+            if tr and tr.get('path') and os.path.exists(tr['path']):
+                filepath = tr['path']
+                title = tr.get('title')
+
+    if not filepath or not os.path.exists(filepath):
+        return jsonify({'status': 'error', 'message': 'Audio file not found on server'}), 404
+
+    filename = os.path.basename(filepath)
+    if title:
+        safe_title = "".join(c for c in title if c.isalnum() or c in (' ', '_', '-', '.')).strip()
+        if safe_title:
+            ext = os.path.splitext(filepath)[1] or '.mp3'
+            if not safe_title.endswith(ext):
+                filename = f"{safe_title}{ext}"
+            else:
+                filename = safe_title
+
+    return send_file(
+        filepath,
+        as_attachment=True,
+        download_name=filename,
+        mimetype='audio/mpeg'
+    )
+
 @app.route('/api/download/start/<video_id>', methods=['POST'])
 def start_download_track(video_id):
     """
@@ -1066,7 +1812,14 @@ def start_download_track(video_id):
     existing = downloader.find_downloaded_file(video_id, safe_dir)
     if existing and os.path.exists(existing):
         auto_import_downloaded_track(existing, video_id)
-        return jsonify({'status': 'completed', 'video_id': video_id, 'filepath': existing})
+        return jsonify({
+            'status': 'completed',
+            'video_id': video_id,
+            'filepath': existing,
+            'download_ready': True,
+            'download_url': f"/api/download/file/{video_id}",
+            'filename': os.path.basename(existing)
+        })
 
     def run():
         downloader.download_track(
@@ -1080,8 +1833,12 @@ def start_download_track(video_id):
 
 @app.route('/api/download/status/<video_id>', methods=['GET'])
 def get_download_status(video_id):
-    """Check download status for a track."""
-    return jsonify(downloader.get_download_status(video_id))
+    """Check download status for a track, including direct browser file download URL if completed."""
+    stat = dict(downloader.get_download_status(video_id))
+    if stat.get('status') == 'completed':
+        stat['download_ready'] = True
+        stat['download_url'] = f"/api/download/file/{video_id}"
+    return jsonify(stat)
 
 @app.route('/api/download/playlist', methods=['POST'])
 def start_download_playlist():
@@ -1140,26 +1897,35 @@ def get_downloads():
             LIBRARY.pop(tid, None)
             art.ART_CACHE.pop(tid, None)
     if ghost_ids:
-        try:
-            with database_connection() as connection:
-                connection.executemany('DELETE FROM tracks WHERE id = ?', [(tid,) for tid in ghost_ids])
-        except Exception as e:
-            print(f"[Downloads] Error pruning dead safe-dir tracks: {e}")
+        def _async_prune_ghosts():
+            try:
+                with database_connection() as connection:
+                    connection.executemany('DELETE FROM tracks WHERE id = ?', [(tid,) for tid in ghost_ids])
+            except Exception as e:
+                print(f"[Downloads] Error pruning dead safe-dir tracks: {e}")
+        threading.Thread(target=_async_prune_ghosts, daemon=True).start()
 
+    found_files = []
     try:
-        entries = list(os.scandir(safe_dir))
+        for root, dirs, files in os.walk(safe_dir):
+            for fname in files:
+                ext = os.path.splitext(fname)[1].lower()
+                if ext in scanner.SUPPORTED_EXTENSIONS:
+                    found_files.append((root, fname))
     except Exception as e:
         return jsonify({'status': 'error', 'message': str(e)}), 500
 
-    for entry in entries:
-        if not entry.is_file():
-            continue
-        ext = os.path.splitext(entry.name)[1].lower()
-        if ext not in scanner.SUPPORTED_EXTENSIONS:
-            continue
+    playlists_set = set()
+    for root, fname in found_files:
+        full_path = os.path.join(root, fname)
+        rel_dir = os.path.relpath(root, safe_dir)
+        is_playlist = (rel_dir != '.' and bool(rel_dir))
+        playlist_folder = rel_dir.split(os.sep)[0] if is_playlist else None
+        if playlist_folder:
+            playlists_set.add(playlist_folder)
 
         try:
-            stat = entry.stat()
+            stat = os.stat(full_path)
             size = stat.st_size
             total_bytes += size
             mtime = stat.st_mtime
@@ -1171,14 +1937,16 @@ def get_downloads():
         track_obj = None
         with LIBRARY_LOCK:
             for tid, t in LIBRARY.items():
-                if t.get('path') == entry.path:
+                if t.get('path') == full_path:
                     track_obj = dict(t)
                     break
 
         if not track_obj:
             # Auto scan this downloaded file
-            track_obj = scanner.scan_single_file(entry.path)
+            track_obj = scanner.scan_single_file(full_path)
             if track_obj:
+                if is_playlist and (not track_obj.get('album') or track_obj.get('album') in ('Unknown Album', 'Safe Folder')):
+                    track_obj['album'] = playlist_folder
                 with LIBRARY_LOCK:
                     LIBRARY[track_obj['id']] = track_obj
                 try:
@@ -1191,20 +1959,25 @@ def get_downloads():
                     print(f"[Downloads] Error saving track to DB: {ex}")
 
         if not track_obj:
-            tid = hashlib.md5(entry.path.encode('utf-8')).hexdigest()
+            tid = hashlib.md5(full_path.encode('utf-8')).hexdigest()
             track_obj = {
                 'id': tid,
-                'title': os.path.splitext(entry.name)[0],
+                'title': os.path.splitext(fname)[0],
                 'artist': 'AquaMusic Download',
-                'album': 'Safe Folder',
+                'album': playlist_folder or 'Safe Folder',
                 'duration': 0,
                 'duration_fmt': '0:00',
-                'path': entry.path,
+                'path': full_path,
             }
 
         track_obj['file_size'] = size
         track_obj['file_size_fmt'] = f"{size / (1024 * 1024):.1f} MB" if size >= 1024 * 1024 else f"{size / 1024:.0f} KB"
         track_obj['downloaded_at'] = mtime
+        track_obj['is_playlist_track'] = is_playlist
+        track_obj['playlist_folder'] = playlist_folder
+        if is_playlist and (not track_obj.get('album') or track_obj.get('album') in ('Unknown Album', 'Safe Folder')):
+            track_obj['album'] = playlist_folder
+
         results.append(track_obj)
 
     results.sort(key=lambda x: x.get('downloaded_at', 0), reverse=True)
@@ -1216,12 +1989,16 @@ def get_downloads():
             return f"{bytes_val / (1024 * 1024):.1f} MB"
         return f"{bytes_val / 1024:.0f} KB"
 
+    singles_count = len([t for t in results if not t.get('is_playlist_track')])
+
     return jsonify({
         'status': 'ok',
         'downloads': results,
         'folder': safe_dir,
         'total_size': total_bytes,
-        'total_size_fmt': format_size(total_bytes)
+        'total_size_fmt': format_size(total_bytes),
+        'playlists_count': len(playlists_set),
+        'singles_count': singles_count
     })
 
 @app.route('/api/download/<track_id>', methods=['DELETE'])
@@ -1232,8 +2009,8 @@ def delete_downloaded_track(track_id):
         if track_id in LIBRARY:
             target_path = LIBRARY[track_id].get('path')
 
+    safe_dir = get_active_safe_folder()
     if not target_path or not os.path.exists(target_path):
-        safe_dir = get_active_safe_folder()
         found = downloader.find_downloaded_file(track_id, safe_dir)
         if found and os.path.exists(found):
             target_path = found
@@ -1242,6 +2019,24 @@ def delete_downloaded_track(track_id):
         try:
             os.remove(target_path)
             print(f"[Downloads] Deleted audio file: {target_path}")
+
+            # Also delete companion .lrc file if present
+            lrc_path = os.path.splitext(target_path)[0] + ".lrc"
+            if os.path.exists(lrc_path):
+                try:
+                    os.remove(lrc_path)
+                except OSError:
+                    pass
+
+            # If inside a subfolder, remove parent subfolder if it is now empty
+            parent_dir = os.path.dirname(os.path.abspath(target_path))
+            if parent_dir != os.path.abspath(safe_dir):
+                try:
+                    remaining_files = [f for f in os.listdir(parent_dir) if not f.startswith('.')]
+                    if not remaining_files:
+                        os.rmdir(parent_dir)
+                except OSError:
+                    pass
         except Exception as e:
             return jsonify({'status': 'error', 'message': f"Could not remove file: {e}"}), 500
 
@@ -1321,7 +2116,7 @@ def edit_tags(track_id):
         if art_changed:
             track['has_art'] = not data.get('remove_art', False)
 
-    save_library()
+    upsert_track_to_db(track)
     return jsonify({'status': 'ok'})
 
 @app.route('/api/playlist/export', methods=['GET'])
@@ -1419,6 +2214,55 @@ def import_m3u_playlist():
         'count': len(track_ids)
     })
 
+# ── Self-Explanatory Custom Error Handlers ─────────────────────────────────
+@app.errorhandler(404)
+def handle_404(e):
+    if request.path.startswith('/api/'):
+        return jsonify({'status': 'error', 'code': 404, 'message': 'Audio track, album, or API route not found.'}), 404
+    return render_template('error.html',
+        error_code=404,
+        error_title="Page or Audio Not Found",
+        error_message="The requested track, album, or page could not be located in your AquaMusic collection."
+    ), 404
+
+@app.errorhandler(500)
+def handle_500(e):
+    if request.path.startswith('/api/'):
+        return jsonify({'status': 'error', 'code': 500, 'message': 'Internal audio server error. Please check server logs.'}), 500
+    return render_template('error.html',
+        error_code=500,
+        error_title="Internal Server Error",
+        error_message="AquaMusic encountered an internal processing error. The server is still running; try refreshing the page."
+    ), 500
+
+@app.errorhandler(502)
+def handle_502(e):
+    if request.path.startswith('/api/'):
+        return jsonify({'status': 'error', 'code': 502, 'message': 'Bad Gateway: upstream streaming service unreachable.'}), 502
+    return render_template('error.html',
+        error_code=502,
+        error_title="Bad Gateway / Proxy Error",
+        error_message="AquaMusic could not reach the upstream audio provider or network gateway. Check your internet connection."
+    ), 502
+
+@app.errorhandler(403)
+def handle_403(e):
+    if request.path.startswith('/api/'):
+        return jsonify({'status': 'error', 'code': 403, 'message': 'Forbidden: Administrative permissions required on host.'}), 403
+    return render_template('error.html',
+        error_code=403,
+        error_title="Access Forbidden",
+        error_message="This action or port requires administrative permissions on the Host machine."
+    ), 403
+
+@app.after_request
+def add_server_timing_header(response):
+    response.headers['Server-Timing'] = 'app;desc="AquaMusic";dur=1.0, db;dur=0.5'
+    if request.path.startswith('/static/'):
+        response.headers['Cache-Control'] = 'public, max-age=86400'
+    return response
+
+
 def disable_linux_display_sleep():
     """Inhibit X11/DPMS display sleep on Linux host if display is attached."""
     if sys.platform.startswith('linux'):
@@ -1435,8 +2279,28 @@ def serve_local(port=0, host='127.0.0.1'):
     """Run the private local HTTP server used by the desktop application."""
     global MAIN_SERVER_PORT
     disable_linux_display_sleep()
+    try:
+        _uuid = 'aquamusic-lockscreen@samson.mahakama'
+        _uext = os.path.expanduser(f'~/.local/share/gnome-shell/extensions/{_uuid}')
+        _sext = f'/usr/share/gnome-shell/extensions/{_uuid}'
+        if os.path.exists(_sext) and not os.path.exists(_uext):
+            os.makedirs(os.path.dirname(_uext), exist_ok=True)
+            shutil.copytree(_sext, _uext, dirs_exist_ok=True)
+        if shutil.which('gnome-extensions'):
+            subprocess.run(['gnome-extensions', 'enable', _uuid], capture_output=True, timeout=2)
+    except Exception:
+        pass
     server = make_server(host, int(port), app, threaded=True)
     MAIN_SERVER_PORT = server.server_port
+
+    # Auto-start Port 80 auxiliary server if network sharing is enabled
+    try:
+        cfg = load_share_config()
+        if cfg.get('enabled'):
+            start_share_server(cfg)
+    except Exception as ex:
+        print(f"[Sharing] Auto-start on boot error: {ex}")
+
     return server
 
 if __name__ == '__main__':

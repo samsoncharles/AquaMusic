@@ -101,9 +101,41 @@
   display: flex;
 }
 
-/* Draggable Playlist Drop Zones */
+.sidebar-subitem {
+  padding-left: 26px !important;
+  font-size: 0.84rem !important;
+  opacity: 0.92;
+}
+
+.sidebar-subitem i {
+  font-size: 0.95rem !important;
+  width: 16px !important;
+}
+
+.sidebar-subitem:hover {
+  opacity: 1;
+}
+
+/* Draggable Playlist Drop Zones & Vertical List Layout */
+#user-playlists-list,
+#sidebar-downloaded-collections {
+  display: flex !important;
+  flex-direction: column !important;
+  width: 100%;
+  gap: 2px;
+}
+
+#user-playlists-list[style*="display: none"],
+#sidebar-downloaded-collections[style*="display: none"] {
+  display: none !important;
+}
+
 .playlist-item {
   position: relative;
+  display: flex !important;
+  align-items: center;
+  width: 100%;
+  box-sizing: border-box;
 }
 
 .playlist-item.drag-over {

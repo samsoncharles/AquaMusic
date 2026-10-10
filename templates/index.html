@@ -1,31 +1,136 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark-violet">
+<html lang="en" data-theme="dynamic">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
   <title>AquaMusic — Local Music Player</title>
-  <!-- Inline Brand Favicon (highly compatible SVG) -->
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,&lt;svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22 fill=%22%237C6AF7%22&gt;&lt;rect width=%22100%22 height=%22100%22 rx=%2220%22 fill=%22%2313131A%22/&gt;&lt;path d=%22M30 40 h 10 v 20 h -10 z M45 25 h 10 v 50 h -10 z M60 35 h 10 v 30 h -10 z%22 fill=%22%237C6AF7%22/&gt;&lt;/svg&gt;">
-  <!-- All UI assets are local so the desktop app works without internet. -->
+  <!-- Performance & Extension Safety Polyfill -->
+  <script>
+    (function() {
+      // 1. Ensure serverTiming property is always defined and iterable on Performance entries
+      try {
+        const emptyTiming = [];
+        if (typeof PerformanceResourceTiming !== 'undefined' && !('serverTiming' in PerformanceResourceTiming.prototype)) {
+          Object.defineProperty(PerformanceResourceTiming.prototype, 'serverTiming', { get: function() { return emptyTiming; }, configurable: true });
+        }
+        if (typeof PerformanceNavigationTiming !== 'undefined' && !('serverTiming' in PerformanceNavigationTiming.prototype)) {
+          Object.defineProperty(PerformanceNavigationTiming.prototype, 'serverTiming', { get: function() { return emptyTiming; }, configurable: true });
+        }
+        if (typeof PerformanceEntry !== 'undefined' && !('serverTiming' in PerformanceEntry.prototype)) {
+          Object.defineProperty(PerformanceEntry.prototype, 'serverTiming', { get: function() { return emptyTiming; }, configurable: true });
+        }
+      } catch (_) {}
+
+      // 2. Global noise suppressor for third-party browser extensions (MetaMask, RUA, etc.)
+      try {
+        const origWarn = console.warn.bind(console);
+        const origError = console.error.bind(console);
+        const noisyPatterns = [
+          'contentscript.js',
+          'moz-extension://',
+          'chrome-extension://',
+          'MaxListenersExceededWarning',
+          'ObjectMultiplex',
+          'InstallTrigger',
+          'onmozfullscreen',
+          'Symbol.iterator',
+          'serverTiming',
+          'scroll-linked'
+        ];
+        const isNoisy = (args) => {
+          try {
+            const str = args.map(a => (a && (a.stack || a.message)) ? (a.stack + ' ' + a.message) : String(a)).join(' ');
+            return noisyPatterns.some(p => str.includes(p));
+          } catch (_) { return false; }
+        };
+        console.warn = (...args) => { if (!isNoisy(args)) origWarn(...args); };
+        console.error = (...args) => { if (!isNoisy(args)) origError(...args); };
+
+        window.addEventListener('error', (e) => {
+          if (e && (
+            (e.filename && (e.filename.includes('contentscript.js') || e.filename.includes('moz-extension://'))) ||
+            (e.message && (e.message.includes('serverTiming') || e.message.includes('Symbol.iterator')))
+          )) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+          }
+        }, true);
+      } catch (_) {}
+
+      // 3. Immediate Theme & Accent Bootstrap to prevent theme flash
+      try {
+        var theme = localStorage.getItem('wavevault_theme') || 'dynamic';
+        if (theme === 'dynamic2') theme = 'dynamic';
+        document.documentElement.setAttribute('data-theme', theme);
+        var accent = localStorage.getItem('wavevault_dynamic_accent');
+        // Purge legacy green default if cached
+        if (accent && (accent.indexOf('83, 191') !== -1 || accent.toLowerCase() === '#53bf2f')) {
+          accent = null;
+          localStorage.removeItem('wavevault_dynamic_accent');
+          localStorage.removeItem('wavevault_dynamic_glow');
+          localStorage.removeItem('wavevault_dynamic_bg');
+          localStorage.removeItem('wavevault_dynamic_surface');
+        }
+        var glow = localStorage.getItem('wavevault_dynamic_glow');
+        var bg = localStorage.getItem('wavevault_dynamic_bg');
+        var surface = localStorage.getItem('wavevault_dynamic_surface');
+        if (accent) {
+          document.documentElement.style.setProperty('--accent', accent);
+        } else {
+          document.documentElement.style.setProperty('--accent', '#38bdf8');
+          document.documentElement.style.setProperty('--accent-glow', 'rgba(56, 189, 248, 0.38)');
+        }
+        if (glow) document.documentElement.style.setProperty('--accent-glow', glow);
+        if (bg) document.documentElement.style.setProperty('--bg-base', bg);
+        if (surface) document.documentElement.style.setProperty('--bg-surface', surface);
+      } catch (e) {}
+
+      // Resilient emergency failsafe
+      setTimeout(function() {
+        var ls = document.getElementById('loading-screen');
+        if (ls && ls.style.display !== 'none' && !window.__appBootFinished) {
+          ls.style.display = 'none';
+        }
+      }, 8000);
+    })();
+  </script>
+  <!-- Brand Favicon -->
+  <link rel="icon" type="image/svg+xml" href="/static/images/favicon.svg?v=70">
+
+  <!-- CSS Stylesheets (Loaded first to prevent layout reflows) -->
+  <link rel="stylesheet" href="/static/css/themes.css?v=78">
+  <link rel="stylesheet" href="/static/css/main.css?v=78">
+  <link rel="stylesheet" href="/static/css/sidebar.css?v=78">
+  <link rel="stylesheet" href="/static/css/player.css?v=78">
+  <link rel="stylesheet" href="/static/css/library.css?v=78">
+  <link rel="stylesheet" href="/static/css/eq.css?v=78">
+  <link rel="stylesheet" href="/static/css/lyrics.css?v=78">
+  <link rel="stylesheet" href="/static/css/modals.css?v=78">
+
+  <!-- Vendor Icons -->
   <script src="/static/vendor/lucide.min.js"></script>
-  
-  <!-- CSS Stylesheets -->
-  <link rel="stylesheet" href="/static/css/themes.css?v=67">
-  <link rel="stylesheet" href="/static/css/main.css?v=67">
-  <link rel="stylesheet" href="/static/css/sidebar.css?v=67">
-  <link rel="stylesheet" href="/static/css/player.css?v=67">
-  <link rel="stylesheet" href="/static/css/library.css?v=67">
-  <link rel="stylesheet" href="/static/css/eq.css?v=67">
-  <link rel="stylesheet" href="/static/css/lyrics.css?v=67">
-  <link rel="stylesheet" href="/static/css/modals.css?v=67">
 </head>
 <body>
 
   <!-- Loading Overlay -->
   <div id="loading-screen">
-    <div class="loader"></div>
-    <h3 style="font-family: var(--font-display);">Booting AquaMusic</h3>
-    <p style="color: var(--text-secondary); font-size: 0.8rem; margin-top: 4px;">Loading library databases...</p>
+    <div class="boot-spiral-container">
+      <div class="boot-spiral-ring"></div>
+      <div class="boot-spiral-ring-secondary"></div>
+      <div class="boot-favicon-circle">
+        <svg class="boot-favicon-image" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <circle cx="32" cy="32" r="14.5" fill="var(--bg-surface)" stroke="var(--accent-dim)" stroke-width="1.5" />
+          <line x1="24" y1="28" x2="24" y2="36" stroke="var(--text-secondary)" stroke-width="2.5" stroke-linecap="round" />
+          <line x1="28" y1="26" x2="28" y2="38" stroke="var(--text-secondary)" stroke-width="2.5" stroke-linecap="round" />
+          <line x1="32" y1="24" x2="32" y2="40" stroke="var(--accent)" stroke-width="2.5" stroke-linecap="round" />
+          <line x1="36" y1="26.5" x2="36" y2="37.5" stroke="var(--text-secondary)" stroke-width="2.5" stroke-linecap="round" />
+          <line x1="40" y1="28.5" x2="40" y2="35.5" stroke="var(--text-secondary)" stroke-width="2.5" stroke-linecap="round" />
+          <circle cx="32" cy="32" r="2.2" fill="var(--accent)" />
+        </svg>
+      </div>
+    </div>
+    <h3 class="boot-app-title">AquaMusic</h3>
+    <p class="boot-app-subtitle" id="boot-status-text">Connecting to local database & initializing engine...</p>
   </div>
 
   <!-- Dynamic 2 Ambient Living Aurora Backdrop -->
@@ -56,6 +161,11 @@
       </div>
       
       <div class="topbar-right">
+        <!-- Live Session Countdown Badge (for Port 80 Guests) -->
+        <div id="topbar-session-badge" class="session-badge hidden" title="Active Network Session" style="display: none; align-items: center; gap: 6px; padding: 4px 12px; background: var(--accent-dim); border: 1px solid var(--accent-glow); border-radius: 20px; font-size: 0.76rem; font-weight: 700; color: var(--accent);">
+          <i data-lucide="clock" style="width: 14px; height: 14px;"></i>
+          <span id="session-countdown-text">Lifetime Access</span>
+        </div>
         <button class="topbar-icon-btn" id="btn-fullscreen-toggle" title="Toggle Fullscreen Display Mode (HD Monitor / TV)" aria-label="Toggle Fullscreen">
           <i data-lucide="maximize"></i>
         </button>
@@ -108,7 +218,7 @@
           </nav>
 
           <!-- Online & Streaming Section -->
-          <nav class="sidebar-section">
+          <nav class="sidebar-section" id="sidebar-online-section">
             <span class="sidebar-section-title">Online Music</span>
             <a class="sidebar-item" data-view="online" id="nav-item-online">
               <svg class="sidebar-svg-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0; transition: transform 0.2s ease, color 0.2s ease;">
@@ -118,12 +228,28 @@
               </svg>
               <span>YouTube Stream</span>
             </a>
+            <a class="sidebar-item" data-view="downloads" id="nav-item-downloads">
+              <i data-lucide="folder-down"></i>
+              <span>Downloadeds</span>
+              <span id="sidebar-downloads-badge" class="nav-badge" style="display: none; background: var(--accent); color: #fff; font-size: 0.7rem; font-weight: 700; padding: 2px 7px; border-radius: 10px; margin-left: auto;">0</span>
+            </a>
+            
+            <!-- Collapsible Collections Accordion Header -->
+            <div id="sidebar-collections-header" style="display: none; align-items: center; justify-content: space-between; padding: 6px 8px 4px 10px; margin-top: 4px; cursor: pointer; user-select: none;" title="Show/Hide Downloaded Collections">
+              <span style="font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-muted);">Collections</span>
+              <button class="control-btn" id="btn-toggle-collections-collapse" style="width: 20px; height: 20px; padding: 0; background: none; border: none; display: flex; align-items: center; justify-content: center;">
+                <i data-lucide="chevron-down" id="icon-toggle-collections" style="width: 14px; height: 14px; transition: transform 0.2s ease;"></i>
+              </button>
+            </div>
+            <div id="sidebar-downloaded-collections" style="display: flex; flex-direction: column; margin-top: 2px; transition: max-height 0.25s ease, opacity 0.2s ease; overflow: hidden;">
+              <!-- Downloaded playlists & albums dynamically populate here -->
+            </div>
           </nav>
 
           <!-- User Playlists Section -->
           <div class="sidebar-section">
-            <div style="display: flex; align-items: center; justify-content: space-between; padding-right: 8px; margin-bottom: 6px;">
-              <span class="sidebar-section-title" style="margin-bottom: 0;">User Playlists</span>
+            <div id="sidebar-playlists-header" style="display: flex; align-items: center; justify-content: space-between; padding-right: 8px; margin-bottom: 6px; cursor: pointer; user-select: none;" title="Show/Hide User Playlists">
+              <span class="sidebar-section-title" style="margin-bottom: 0; cursor: pointer;">User Playlists</span>
               <div style="display: flex; gap: 4px; align-items: center;">
                 <button class="control-btn" id="btn-sidebar-import-m3u" title="Import M3U Playlist" style="width: 24px; height: 24px; padding: 3px;">
                   <i data-lucide="file-down" style="width: 13px; height: 13px;"></i>
@@ -131,9 +257,12 @@
                 <button class="control-btn" id="btn-sidebar-new-playlist" title="New Playlist" style="width: 24px; height: 24px; padding: 3px;">
                   <i data-lucide="plus" style="width: 13px; height: 13px;"></i>
                 </button>
+                <button class="control-btn" id="btn-toggle-playlists-collapse" title="Show/Hide User Playlists" style="width: 24px; height: 24px; padding: 3px;">
+                  <i data-lucide="chevron-down" id="icon-toggle-playlists" style="width: 13px; height: 13px; transition: transform 0.2s ease;"></i>
+                </button>
               </div>
             </div>
-            <div id="user-playlists-list">
+            <div id="user-playlists-list" style="display: flex; flex-direction: column; width: 100%; transition: max-height 0.25s ease, opacity 0.2s ease; overflow: hidden;">
               <!-- Custom user playlists will load here -->
             </div>
           </div>
@@ -273,120 +402,6 @@
 
     </main>
 
-    <!-- UNIFIED IMMERSIVE NOW PLAYING LYRICS VIEW -->
-    <div id="lyrics-panel" class="lyrics-immersive-view" style="display: none;">
-      <!-- Ambient Dynamic Glow Backdrop -->
-      <div class="lyrics-ambient-bg" id="lyrics-ambient-glow"></div>
-
-      <!-- Top Navigator Bar (Static Header) -->
-      <header class="lyrics-top-nav">
-        <div style="display: flex; align-items: center; gap: 10px;">
-          <button class="lyrics-back-btn" id="btn-lyrics-close" title="Close Lyrics (Esc or L)">
-            <i data-lucide="chevron-down"></i>
-            <span>Back to Library</span>
-          </button>
-          <button class="lyrics-back-btn" id="btn-lyrics-fullscreen" title="Toggle Fullscreen Display Mode (HD Monitor / TV)">
-            <i data-lucide="maximize"></i>
-            <span>Fullscreen</span>
-          </button>
-        </div>
-
-        <div class="lyrics-nav-meta">
-          <div class="lyrics-brand-badge">
-            <i data-lucide="waves" class="lyrics-brand-icon"></i>
-            <span class="lyrics-brand-name">AquaMusic</span>
-            <span class="lyrics-brand-version">v1.0.1</span>
-          </div>
-          <span class="lyrics-nav-dot">•</span>
-          <span class="lyrics-nav-badge-source">NOW PLAYING</span>
-        </div>
-
-        <div class="lyrics-nav-upnext" id="lyrics-nav-queue-peek" title="Up next in queue">
-          <span class="lyrics-upnext-prefix">Up Next:</span>
-          <span class="lyrics-upnext-name" id="lyrics-nav-upnext-title">—</span>
-        </div>
-      </header>
-
-      <!-- 2-Column Main Showcase -->
-      <div class="lyrics-showcase-container">
-        <!-- Left Column: Big Artwork, Metadata, Spectrum Canvas, & In-View Player Controls (Static Column) -->
-        <div class="lyrics-showcase-left">
-          <div class="lyrics-art-wrapper" id="lyrics-art-wrapper">
-            <div class="lyrics-art-frame">
-              <img id="lyrics-cover-art" src="/static/images/default-art.svg" onerror="this.src='/static/images/default-art.svg'" alt="Cover Art">
-              <div class="lyrics-art-glow-ring"></div>
-              <!-- Double-tap / like heart animation overlay -->
-              <div class="heart-tap-overlay" id="lyrics-heart-anim-overlay">
-                <i data-lucide="heart"></i>
-              </div>
-            </div>
-            <canvas class="art-visualizer-canvas lyrics-radial-canvas" id="lyrics-art-visualizer-canvas" aria-label="Radial audio visualizer"></canvas>
-          </div>
-
-          <div class="lyrics-meta-details">
-            <h1 id="lyrics-display-title" class="lyrics-title">No Track Playing</h1>
-            <h3 id="lyrics-display-artist" class="lyrics-artist">AquaMusic</h3>
-            <p id="lyrics-display-album" class="lyrics-album"></p>
-          </div>
-
-          <!-- Live Audio Spectrum Visualizer Canvas inside Lyrics -->
-          <div class="lyrics-spectrum-dock" id="lyrics-spectrum-dock">
-            <canvas id="lyrics-visualizer-canvas"></canvas>
-          </div>
-
-          <!-- Dedicated In-View Full Player Controls -->
-          <div class="lyrics-embedded-player">
-            <div class="lyrics-scrub-container">
-              <span id="lyrics-time-elapsed" class="lyrics-scrub-time">0:00</span>
-              <input type="range" id="lyrics-seek-bar" min="0" max="100" value="0" step="0.1" class="lyrics-slider">
-              <span id="lyrics-time-remaining" class="lyrics-scrub-time">0:00</span>
-            </div>
-
-            <div class="lyrics-controls-row">
-              <button class="lyrics-btn-action" id="lyrics-btn-like" title="Like Track">
-                <i data-lucide="heart"></i>
-              </button>
-              <button class="lyrics-btn-action" id="lyrics-btn-shuffle" title="Shuffle">
-                <i data-lucide="shuffle"></i>
-              </button>
-              <button class="lyrics-btn-action" id="lyrics-btn-prev" title="Previous Track">
-                <i data-lucide="skip-back"></i>
-              </button>
-              <button class="lyrics-btn-action lyrics-btn-playpause" id="lyrics-btn-play" title="Play / Pause">
-                <i data-lucide="play"></i>
-              </button>
-              <button class="lyrics-btn-action" id="lyrics-btn-next" title="Next Track">
-                <i data-lucide="skip-forward"></i>
-              </button>
-              <button class="lyrics-btn-action" id="lyrics-btn-repeat" title="Repeat Mode">
-                <i data-lucide="repeat"></i>
-              </button>
-              <button class="lyrics-btn-action" id="lyrics-btn-visualizer" title="Toggle Spectrum Mode">
-                <i data-lucide="activity"></i>
-              </button>
-            </div>
-
-            <div class="lyrics-volume-wrap">
-              <button class="lyrics-btn-action sm" id="lyrics-btn-mute" title="Mute/Unmute">
-                <i data-lucide="volume-2"></i>
-              </button>
-              <input type="range" id="lyrics-vol-slider" min="0" max="100" value="100" class="lyrics-slider volume">
-            </div>
-          </div>
-        </div>
-
-        <!-- Right Column: Synchronized High-Typography Scrolling Lyrics -->
-        <div class="lyrics-showcase-right">
-          <div class="lyrics-content" id="lyrics-content-scroller">
-            <div class="lyric-empty">
-              <i data-lucide="music-4"></i>
-              <span>Select a song to view lyrics</span>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-
     <!-- Collapsible 10-Band EQ Panel -->
     <aside id="eq-panel">
       <div class="eq-header">
@@ -496,6 +511,124 @@
 
     </footer>
 
+  </div>
+
+  <!-- UNIFIED IMMERSIVE NOW PLAYING LYRICS VIEW (Root Level Fixed Overlay) -->
+  <div id="lyrics-panel" class="lyrics-immersive-view" style="display: none;">
+    <!-- Ambient Dynamic Glow Backdrop -->
+    <div class="lyrics-ambient-bg" id="lyrics-ambient-glow"></div>
+
+    <!-- Top Navigator Bar (Static Header Pinned to Top) -->
+    <header class="lyrics-top-nav">
+      <div style="display: flex; align-items: center; gap: 10px;">
+        <button class="lyrics-back-btn" id="btn-lyrics-close" title="Close Lyrics (Esc or L)">
+          <i data-lucide="chevron-down"></i>
+          <span>Back to Library</span>
+        </button>
+        <button class="lyrics-back-btn" id="btn-lyrics-fullscreen" title="Toggle Fullscreen Display Mode">
+          <i data-lucide="maximize"></i>
+          <span>Fullscreen</span>
+        </button>
+        <button class="lyrics-back-btn" id="btn-lyrics-sync-scroll" title="Re-sync view with playing lyric" style="display: none; border-color: var(--accent); color: var(--accent);">
+          <i data-lucide="locate-fixed"></i>
+          <span>Sync</span>
+        </button>
+      </div>
+
+      <div class="lyrics-nav-meta">
+        <div class="lyrics-brand-badge">
+          <i data-lucide="waves" class="lyrics-brand-icon"></i>
+          <span class="lyrics-brand-name">AquaMusic</span>
+        </div>
+        <span class="lyrics-nav-dot">•</span>
+        <span class="lyrics-nav-badge-source">NOW PLAYING</span>
+        <span class="lyrics-provider-pill" id="lyrics-provider-pill" style="display: none;" title="Synchronized Lyrics Source">
+          <i data-lucide="sparkles"></i>
+          <span id="lyrics-provider-name">LRCLIB</span>
+        </span>
+      </div>
+
+      <div class="lyrics-nav-upnext" id="lyrics-nav-queue-peek" title="Up next in queue">
+        <span class="lyrics-upnext-prefix">Up Next:</span>
+        <span class="lyrics-upnext-name" id="lyrics-nav-upnext-title">—</span>
+      </div>
+    </header>
+
+    <!-- 2-Column Main Showcase -->
+    <div class="lyrics-showcase-container">
+      <!-- Left Column: Big Artwork, Metadata, Spectrum Canvas, & In-View Player Controls (Static Column) -->
+      <div class="lyrics-showcase-left">
+        <div class="lyrics-art-wrapper" id="lyrics-art-wrapper">
+          <div class="lyrics-art-frame">
+            <img id="lyrics-cover-art" src="/static/images/default-art.svg" onerror="this.src='/static/images/default-art.svg'" alt="Cover Art">
+            <div class="lyrics-art-glow-ring"></div>
+            <!-- Double-tap / like heart animation overlay -->
+            <div class="heart-tap-overlay" id="lyrics-heart-anim-overlay">
+              <i data-lucide="heart"></i>
+            </div>
+          </div>
+          <canvas class="art-visualizer-canvas lyrics-radial-canvas" id="lyrics-art-visualizer-canvas" aria-label="Radial audio visualizer"></canvas>
+        </div>
+
+        <div class="lyrics-meta-details">
+          <h1 id="lyrics-display-title" class="lyrics-title">No Track Playing</h1>
+          <h3 id="lyrics-display-artist" class="lyrics-artist">AquaMusic</h3>
+          <p id="lyrics-display-album" class="lyrics-album"></p>
+        </div>
+
+        <!-- Live Audio Spectrum Visualizer Canvas inside Lyrics -->
+        <div class="lyrics-spectrum-dock" id="lyrics-spectrum-dock">
+          <canvas id="lyrics-visualizer-canvas"></canvas>
+        </div>
+
+        <!-- Dedicated In-View Full Player Controls -->
+        <div class="lyrics-embedded-player">
+          <div class="lyrics-scrub-container">
+            <span id="lyrics-time-elapsed" class="lyrics-scrub-time">0:00</span>
+            <input type="range" id="lyrics-seek-bar" min="0" max="100" value="0" step="0.1" class="lyrics-slider">
+            <span id="lyrics-time-remaining" class="lyrics-scrub-time">0:00</span>
+          </div>
+
+          <div class="lyrics-controls-row">
+            <button class="lyrics-btn-action" id="lyrics-btn-like" title="Like Track">
+              <i data-lucide="heart"></i>
+            </button>
+            <button class="lyrics-btn-action" id="lyrics-btn-shuffle" title="Shuffle">
+              <i data-lucide="shuffle"></i>
+            </button>
+            <button class="lyrics-btn-action" id="lyrics-btn-prev" title="Previous Track">
+              <i data-lucide="skip-back"></i>
+            </button>
+            <button class="lyrics-btn-action lyrics-btn-playpause" id="lyrics-btn-play" title="Play / Pause">
+              <i data-lucide="play"></i>
+            </button>
+            <button class="lyrics-btn-action" id="lyrics-btn-next" title="Next Track">
+              <i data-lucide="skip-forward"></i>
+            </button>
+            <button class="lyrics-btn-action" id="lyrics-btn-repeat" title="Repeat Mode">
+              <i data-lucide="repeat"></i>
+            </button>
+          </div>
+
+          <div class="lyrics-volume-wrap">
+            <button class="lyrics-btn-action sm" id="lyrics-btn-mute" title="Mute/Unmute">
+              <i data-lucide="volume-2"></i>
+            </button>
+            <input type="range" id="lyrics-vol-slider" min="0" max="100" value="100" class="lyrics-slider volume">
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Column: Synchronized High-Typography Scrolling Lyrics -->
+      <div class="lyrics-showcase-right">
+        <div class="lyrics-content" id="lyrics-content-scroller">
+          <div class="lyric-empty">
+            <i data-lucide="music-4"></i>
+            <span>Select a song to view lyrics</span>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- Custom Context Menu Container -->
@@ -734,6 +867,17 @@
               <span class="slider-round"></span>
             </label>
           </div>
+
+          <div class="settings-row">
+            <div class="settings-row-text">
+              <div class="settings-row-title">DJ Autopilot Mode</div>
+              <div class="settings-row-desc">Pure acoustic vibe matching: tempo beat grids (&plusmn;8 BPM harmonic sync), pacing curve, and audio fidelity</div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="setting-autopilot-enabled">
+              <span class="slider-round"></span>
+            </label>
+          </div>
         </div>
 
         <!-- Display & Screen Keep-Awake -->
@@ -769,67 +913,6 @@
               <span class="slider-round"></span>
             </label>
           </div>
-
-          <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 6px;">
-            <div class="settings-row-title" style="font-size: 0.82rem; color: var(--text-secondary);">Color Palette & Theme</div>
-            <div class="theme-picker-grid" id="setting-theme-picker">
-              <div class="theme-card" data-theme-val="dark-violet">
-                <span class="theme-swatch" style="background: linear-gradient(135deg, #0f0a1c 50%, #7b42f6 50%);"></span>
-                <span class="theme-card-name">Dark Violet</span>
-              </div>
-              <div class="theme-card" data-theme-val="midnight-blue">
-                <span class="theme-swatch" style="background: linear-gradient(135deg, #080b10 50%, #00d2ff 50%);"></span>
-                <span class="theme-card-name">Midnight</span>
-              </div>
-              <div class="theme-card" data-theme-val="carbon">
-                <span class="theme-swatch" style="background: linear-gradient(135deg, #050505 50%, #ffffff 50%);"></span>
-                <span class="theme-card-name">Carbon</span>
-              </div>
-              <div class="theme-card" data-theme-val="nord">
-                <span class="theme-swatch" style="background: linear-gradient(135deg, #2e3440 50%, #88c0d0 50%);"></span>
-                <span class="theme-card-name">Nord</span>
-              </div>
-              <div class="theme-card" data-theme-val="light-pure">
-                <span class="theme-swatch" style="background: linear-gradient(135deg, #ffffff 50%, #7c6af7 50%);"></span>
-                <span class="theme-card-name">Light</span>
-              </div>
-              <div class="theme-card" data-theme-val="dynamic" title="Dynamic: Colors entire system to match song thumbnail with living aurora & frosted glass">
-                <span class="theme-swatch" style="background: linear-gradient(135deg, #090d16 10%, #38bdf8 50%, #818cf8 80%, #f43f5e 100%);"></span>
-                <span class="theme-card-name">Dynamic</span>
-              </div>
-            </div>
-          </div>
-
-          <div class="settings-row" style="margin-top: 10px;">
-            <div class="settings-row-info">
-              <span class="settings-row-label">Dynamic Living Aurora Theme</span>
-              <span class="settings-row-desc">Living multi-color aurora backdrop & frosted glass matching the current song's thumbnail</span>
-            </div>
-            <label class="switch">
-              <input type="checkbox" id="setting-dynamic-toggle">
-              <span class="slider-round"></span>
-            </label>
-          </div>
-
-          <!-- Dynamic Advanced Options & Live Palette Swatches -->
-          <div id="dynamic-options-panel" style="display: none; flex-direction: column; gap: 10px; margin-top: 8px; padding: 12px 14px; background: var(--bg-surface-3); border: 1px solid var(--border); border-radius: 10px;">
-            <div style="display: flex; justify-content: space-between; align-items: center;">
-              <span style="font-size: 0.78rem; font-weight: 600; color: var(--text-primary);">Extracted Cover Palette</span>
-              <div id="d2-swatches-preview" style="display: flex; gap: 8px; align-items: center;">
-                <span id="d2-swatch-1" title="Primary Accent" style="width: 18px; height: 18px; border-radius: 50%; background: var(--accent); border: 1.5px solid rgba(255,255,255,0.4); box-shadow: 0 0 8px var(--accent-glow);"></span>
-                <span id="d2-swatch-2" title="Harmonic Accent" style="width: 18px; height: 18px; border-radius: 50%; background: var(--accent-2, var(--accent)); border: 1.5px solid rgba(255,255,255,0.4);"></span>
-                <span id="d2-swatch-3" title="Highlight Accent" style="width: 18px; height: 18px; border-radius: 50%; background: var(--accent-3, var(--accent)); border: 1.5px solid rgba(255,255,255,0.4);"></span>
-              </div>
-            </div>
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 2px;">
-              <span style="font-size: 0.75rem; color: var(--text-secondary);">Aurora Lighting Style</span>
-              <select id="setting-dynamic-style" style="background: var(--bg-surface-2); border: 1px solid var(--border); border-radius: 6px; color: var(--text-primary); font-size: 0.75rem; padding: 4px 8px;">
-                <option value="aurora">Living Aurora (Fluid & Glowing)</option>
-                <option value="neon">Neon Glass (High Vibrancy)</option>
-                <option value="subtle">Deep Twilight (Subtle Ambient)</option>
-              </select>
-            </div>
-          </div>
         </div>
 
         <!-- Safe Download Folder -->
@@ -845,13 +928,41 @@
           <div id="setting-safe-folder-status" style="font-size: 0.75rem; color: var(--text-muted); margin-top: 6px;"></div>
         </div>
 
-        <!-- System options -->
-        <div class="settings-section">
-          <span class="settings-section-title">Network Sharing</span>
+        <!-- Lyrics Analysis & Multi-Tier Batch Fetcher -->
+        <div class="settings-section" id="section-admin-lyrics">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+            <span class="settings-section-title" style="margin-bottom: 0;">Synchronized Lyrics Engine</span>
+            <span class="settings-pill-val" style="font-size: 0.68rem; padding: 2px 8px; background: rgba(56, 189, 248, 0.15); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.3);">4-Tier Resilient Waterfall</span>
+          </div>
+          <p style="font-size: 0.76rem; color: var(--text-secondary); margin: 4px 0 8px; line-height: 1.45;">
+            Automatic synchronized fallback cascade: <strong>LRCLIB</strong> &bull; <strong>Kugou Music</strong> &bull; <strong>NetEase Cloud</strong> &bull; <strong>Megalobiz</strong>. Automatically caches timed LRC files to disk.
+          </p>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+            <button class="btn-primary" id="btn-lyrics-analyze" style="padding: 8px 14px; font-size: 0.8rem;">
+              <i data-lucide="bar-chart-2"></i>
+              <span>Analyze Library Lyrics</span>
+            </button>
+            <button class="btn-secondary" id="btn-lyrics-batch-fetch" style="padding: 8px 14px; font-size: 0.8rem; display: none;">
+              <i data-lucide="download-cloud"></i>
+              <span>Fetch Missing Lyrics (All 4 Providers)</span>
+            </button>
+          </div>
+          <div id="lyrics-analysis-results" style="display: none; margin-top: 10px; padding: 10px 12px; background: var(--bg-surface-3); border-radius: var(--border-radius); border: 1px solid var(--border);">
+            <div id="lyrics-analysis-stats" style="font-size: 0.82rem; font-weight: 600; color: var(--text-primary); margin-bottom: 6px;"></div>
+            <div style="height: 6px; background: var(--bg-surface-2); border-radius: 3px; overflow: hidden; margin-bottom: 6px;">
+              <div id="lyrics-analysis-bar" style="height: 100%; width: 0%; background: var(--accent); transition: width 0.3s ease;"></div>
+            </div>
+            <div id="lyrics-analysis-summary" style="font-size: 0.74rem; color: var(--text-muted);"></div>
+          </div>
+        </div>
+
+        <!-- Network Sharing & Guest Access Control -->
+        <div class="settings-section" id="section-admin-sharing">
+          <span class="settings-section-title">Network Sharing & Access Control</span>
           <div class="settings-row">
             <div class="settings-row-text">
-              <div class="settings-row-title">Share on Local Network</div>
-              <div class="settings-row-desc">Listen to your music on nearby phones/devices via HTTP :5000</div>
+              <div class="settings-row-title">Share on Local Network (Port 80)</div>
+              <div class="settings-row-desc">Allow nearby devices/phones to access music via Port 80 with access approval</div>
             </div>
             <label class="switch">
               <input type="checkbox" id="setting-share-enabled">
@@ -860,6 +971,29 @@
           </div>
           <div id="setting-share-fields" style="display: none; flex-direction: column; gap: 8px; margin-top: 10px;">
             <div id="setting-share-links" style="font-size: 0.78rem; color: var(--accent); word-break: break-all; padding: 8px 10px; background: var(--bg-surface-3); border-radius: var(--border-radius); border: 1px solid var(--border);"></div>
+          </div>
+
+          <div class="settings-row" style="margin-top: 8px;">
+            <div class="settings-row-text">
+              <div class="settings-row-title">Open Port 5000 to External Network</div>
+              <div class="settings-row-desc">Warning: Grants full administrator powers (settings, library modification) to external devices</div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="setting-external-admin">
+              <span class="slider-round"></span>
+            </label>
+          </div>
+          <div id="setting-ext-admin-fields" style="display: none; flex-direction: column; gap: 8px; margin-top: 8px;">
+            <div id="setting-ext-admin-links" style="font-size: 0.78rem; color: #38bdf8; word-break: break-all; padding: 8px 10px; background: var(--bg-surface-3); border-radius: var(--border-radius); border: 1px solid var(--border);"></div>
+          </div>
+
+          <!-- Connected Guest Sessions List -->
+          <div id="setting-sessions-container" style="margin-top: 12px; padding: 12px; background: var(--bg-surface-3); border-radius: var(--border-radius); border: 1px solid var(--border);">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+              <span style="font-size: 0.8rem; font-weight: 700; color: var(--text-primary);">Connected Guest Sessions</span>
+              <button id="btn-refresh-sessions" style="background: none; border: none; color: var(--accent); font-size: 0.75rem; cursor: pointer; font-weight: 600;">Refresh</button>
+            </div>
+            <div id="setting-sessions-list" style="font-size: 0.76rem; color: var(--text-muted);">No active guest sessions.</div>
           </div>
         </div>
 
@@ -932,30 +1066,105 @@
       </div>
     </div>
 
+    <!-- MODAL E: Guest Access Request Modal (Port 80) -->
+    <div class="modal-container" id="modal-access-request" style="display: none; max-width: 440px; box-shadow: 0 16px 50px rgba(0,0,0,0.85); border: 1px solid var(--accent-glow);">
+      <div class="modal-header">
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <div style="width: 32px; height: 32px; border-radius: 50%; background: var(--accent-dim); display: flex; align-items: center; justify-content: center; border: 1px solid var(--accent);">
+            <i data-lucide="shield-alert" style="width: 18px; height: 18px; color: var(--accent);"></i>
+          </div>
+          <h3 style="font-size: 1.15rem; margin: 0;">Network Audio Access</h3>
+        </div>
+      </div>
+      <div class="modal-body" style="padding: 20px 24px;">
+        <p style="color: var(--text-secondary); line-height: 1.5; font-size: 0.92rem; margin-bottom: 16px;">
+          You are connecting to <strong>AquaMusic</strong> on the local network. Access permission from the Host device is required to stream and listen to music.
+        </p>
+        <div style="background: var(--bg-surface-2); border: 1px solid var(--border); border-radius: var(--border-radius-md); padding: 12px 16px; margin-bottom: 18px;">
+          <div style="font-size: 0.75rem; color: var(--text-muted); text-transform: uppercase; font-weight: 700; letter-spacing: 0.05em; margin-bottom: 4px;">Your Device IP</div>
+          <div id="access-request-client-ip" style="font-size: 1.05rem; font-weight: 700; color: var(--accent); font-family: monospace;">127.0.0.1</div>
+        </div>
+        <div id="access-request-spinner-box" style="display: none; text-align: center; padding: 16px 0;">
+          <div class="loader" style="width: 40px; height: 40px; margin: 0 auto 12px;"></div>
+          <div id="access-request-status-text" style="font-size: 0.9rem; font-weight: 600; color: var(--text-primary);">Waiting for Host approval...</div>
+          <div style="font-size: 0.78rem; color: var(--text-muted); margin-top: 4px;">The Host has been notified with your IP.</div>
+        </div>
+      </div>
+      <div class="modal-footer" id="access-request-footer">
+        <button class="btn-primary" id="btn-send-access-request" style="width: 100%; justify-content: center; padding: 10px 18px; font-weight: 700;">
+          <i data-lucide="send"></i>
+          <span>Send Access Request to Host</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- MODAL F: Host Permission Notification Dialog (Port 5000) -->
+    <div class="modal-container" id="modal-host-approval" style="display: none; max-width: 460px; box-shadow: 0 16px 50px rgba(0,0,0,0.9); border: 2px solid var(--accent);">
+      <div class="modal-header">
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <div style="width: 34px; height: 34px; border-radius: 50%; background: var(--accent-dim); display: flex; align-items: center; justify-content: center; border: 1px solid var(--accent-glow);">
+            <i data-lucide="bell-ring" style="width: 18px; height: 18px; color: var(--accent);"></i>
+          </div>
+          <h3 style="font-size: 1.15rem; margin: 0;">Device Access Request</h3>
+        </div>
+      </div>
+      <div class="modal-body" style="padding: 20px 24px;">
+        <p style="color: var(--text-secondary); line-height: 1.5; font-size: 0.92rem; margin-bottom: 14px;">
+          A device on your local network is requesting permission to access AquaMusic:
+        </p>
+        <div style="background: var(--bg-surface-2); border: 1px solid var(--border); border-radius: var(--border-radius-md); padding: 12px 16px; margin-bottom: 16px;">
+          <div style="display: flex; justify-content: space-between; align-items: center;">
+            <span style="font-size: 0.78rem; color: var(--text-muted); font-weight: 700;">REQUESTING IP:</span>
+            <span id="host-approval-ip" style="font-size: 1.05rem; font-weight: 800; color: var(--accent); font-family: monospace;">192.168.1.50</span>
+          </div>
+        </div>
+        <div style="margin-bottom: 18px;">
+          <label style="display: block; font-size: 0.8rem; font-weight: 700; color: var(--text-secondary); margin-bottom: 6px;">Grant Session Duration:</label>
+          <select id="host-approval-duration" class="eq-preset-select" style="width: 100%;">
+            <option value="lifetime">Lifetime (until revoked)</option>
+            <option value="24h">24 Hours</option>
+            <option value="4h">4 Hours</option>
+            <option value="1h">1 Hour</option>
+            <option value="30m">30 Minutes</option>
+          </select>
+        </div>
+      </div>
+      <div class="modal-footer" style="display: flex; gap: 12px; justify-content: flex-end;">
+        <button class="btn-eq-reset" id="btn-host-deny" style="background-color: var(--bg-surface-3); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.4);">Deny</button>
+        <button class="btn-primary" id="btn-host-approve" style="background-color: #10b981; border-color: #10b981; color: white;">
+          <i data-lucide="check"></i>
+          <span>Approve Access</span>
+        </button>
+      </div>
+    </div>
+
+    </div>
+
   </div>
 
   <!-- Core JavaScript modules loaded sequentially -->
-  <script src="/static/js/api.js?v=67"></script>
-  <script src="/static/js/persistence.js?v=67"></script>
-  <script src="/static/js/toast.js?v=67"></script>
-  <script src="/static/js/themes.js?v=67"></script>
-  <script src="/static/js/ratings.js?v=67"></script>
-  <script src="/static/js/tagger.js?v=67"></script>
-  <script src="/static/js/lyrics.js?v=67"></script>
-  <script src="/static/js/sleep-timer.js?v=67"></script>
-  <script src="/static/js/eq.js?v=67"></script>
-  <script src="/static/js/playlists.js?v=67"></script>
-  <script src="/static/js/waveform.js?v=67"></script>
-  <script src="/static/js/visualizer.js?v=67"></script>
-  <script src="/static/js/player.js?v=67"></script>
-  <script src="/static/js/library.js?v=67"></script>
-  <script src="/static/js/views.js?v=67"></script>
-  <script src="/static/js/wakelock.js?v=68"></script>
-  <script src="/static/js/settings.js?v=67"></script>
-  <script src="/static/js/keyboard.js?v=67"></script>
-  <script src="/static/js/dialog.js?v=67"></script>
-  <script src="/static/js/context-menu.js?v=67"></script>
-  <script src="/static/js/main.js?v=67"></script>
+  <script src="/static/js/api.js?v=77"></script>
+  <script src="/static/js/access.js?v=77"></script>
+  <script src="/static/js/persistence.js?v=77"></script>
+  <script src="/static/js/toast.js?v=77"></script>
+  <script src="/static/js/themes.js?v=77"></script>
+  <script src="/static/js/ratings.js?v=77"></script>
+  <script src="/static/js/tagger.js?v=77"></script>
+  <script src="/static/js/lyrics.js?v=77"></script>
+  <script src="/static/js/sleep-timer.js?v=77"></script>
+  <script src="/static/js/eq.js?v=77"></script>
+  <script src="/static/js/playlists.js?v=77"></script>
+  <script src="/static/js/waveform.js?v=77"></script>
+  <script src="/static/js/visualizer.js?v=77"></script>
+  <script src="/static/js/player.js?v=77"></script>
+  <script src="/static/js/library.js?v=77"></script>
+  <script src="/static/js/views.js?v=77"></script>
+  <script src="/static/js/wakelock.js?v=77"></script>
+  <script src="/static/js/settings.js?v=77"></script>
+  <script src="/static/js/keyboard.js?v=77"></script>
+  <script src="/static/js/dialog.js?v=77"></script>
+  <script src="/static/js/context-menu.js?v=77"></script>
+  <script src="/static/js/main.js?v=77"></script>
 
 </body>
 </html>

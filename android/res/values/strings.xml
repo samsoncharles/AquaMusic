@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AquaMusic</string>
+    <string name="notification_channel_name">AquaMusic Playback</string>
+    <string name="notification_channel_desc">Active background music playback and transport controls</string>
+    <string name="now_playing">Now Playing</string>
+    <string name="no_track_playing">No track playing</string>
+    <string name="action_play">Play</string>
+    <string name="action_pause">Pause</string>
+    <string name="action_next">Next</string>
+    <string name="action_prev">Previous</string>
+    <string name="action_favorite">Favorite</string>
+    <string name="action_repeat">Repeat</string>
+    <string name="action_shuffle">Shuffle</string>
+    <string name="lockscreen_lyrics_title">Lyrics</string>
+    <string name="no_lyrics_available">No synchronized lyrics available</string>
+    <string name="widget_name">AquaMusic Player</string>
+    <string name="widget_track_default">AquaMusic</string>
+    <string name="widget_artist_default">Select a song to play</string>
+</resources>
+

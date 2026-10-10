@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# AquaMusic GNOME Lock Screen Extension auto-activator
+# Runs quietly on GNOME desktop login to ensure extension is enabled.
+
+UUID="aquamusic-lockscreen@samson.mahakama"
+
+if command -v gnome-extensions >/dev/null 2>&1; then
+    # Only act if we are in a GNOME desktop session
+    if [[ "${XDG_CURRENT_DESKTOP:-}" == *"GNOME"* ]] || [[ "${DESKTOP_SESSION:-}" == *"gnome"* ]]; then
+        if ! gnome-extensions list --enabled 2>/dev/null | grep -q "^${UUID}$"; then
+            gnome-extensions enable "$UUID" 2>/dev/null || true
+        fi
+    fi
+fi
+
+exit 0
+

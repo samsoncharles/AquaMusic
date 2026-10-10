@@ -1,0 +1,280 @@
+/* ========================================================================= */
+/* AQUAMUSIC TRANSLUCENT LIQUID GLASS LOCK & LOGIN SCREEN STYLESHEET          */
+/* Template Compliant: Mode 1 (Logo + Name + Thumbnail + Controller)          */
+/*                     Mode 2 (Logo + Name + Password + Playing Song Pill)    */
+/* ========================================================================= */
+
+/* ------------------------------------------------------------------------- */
+/* 1. Global Shell Lockscreen Glass Overrides                                */
+/* ------------------------------------------------------------------------- */
+#lockDialogGroup {
+    background-color: transparent !important;
+    background: transparent !important;
+}
+
+.unlock-dialog {
+    background-color: transparent !important;
+    background: transparent !important;
+}
+
+/* Permanently silence & hide default GNOME notifications on lockscreen */
+#unlockDialogNotifications,
+.unlock-dialog-notifications-container,
+.unlock-dialog-notifications-container .message,
+.unlock-dialog-notifications-container .unlock-dialog-notification-source {
+    display: none !important;
+    opacity: 0 !important;
+    height: 0px !important;
+    width: 0px !important;
+    min-height: 0px !important;
+    margin: 0px !important;
+    padding: 0px !important;
+}
+
+/* ------------------------------------------------------------------------- */
+/* 2. Mode 1: Lock Screen Components                                         */
+/* ------------------------------------------------------------------------- */
+.aquamusic-mode1-wrapper {
+    margin-top: 10px;
+    margin-bottom: 10px;
+}
+
+/* Circular AquaMusic SVG Badge */
+.aquamusic-logo-circle {
+    width: 80px;
+    height: 80px;
+    border-radius: 999px;
+    border: 2.5px solid #38bdf8;
+    background-size: cover;
+    background-position: center;
+    box-shadow: 0 0 24px rgba(56, 189, 248, 0.70), 0 8px 24px rgba(0, 0, 0, 0.50);
+    transition-duration: 200ms;
+}
+
+/* User Full Name */
+.aquamusic-user-name {
+    font-size: 16px;
+    font-weight: 700;
+    color: #ffffff;
+    text-shadow: 0 2px 6px rgba(0, 0, 0, 0.70);
+    margin-top: 8px;
+    margin-bottom: 16px;
+    padding: 4px 18px;
+    background-color: rgba(255, 255, 255, 0.10);
+    border: 1px solid rgba(255, 255, 255, 0.20);
+    border-radius: 14px;
+}
+
+/* Large Square Song Thumbnail */
+.aquamusic-song-thumbnail-btn {
+    width: 200px;
+    height: 200px;
+    border-radius: 24px;
+    border: 1.5px solid rgba(255, 255, 255, 0.32);
+    background-color: rgba(255, 255, 255, 0.10);
+    background-size: cover;
+    background-position: center;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.60), 0 0 35px rgba(56, 189, 248, 0.25);
+    transition-duration: 250ms;
+}
+
+/* Track Title & Artist */
+.aquamusic-track-title {
+    font-weight: 700;
+    font-size: 16px;
+    color: #ffffff;
+    text-shadow: 0 2px 4px rgba(0, 0, 0, 0.70);
+    margin-top: 14px;
+}
+
+.aquamusic-track-artist {
+    font-weight: 400;
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.80);
+    margin-top: 2px;
+    margin-bottom: 16px;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.60);
+}
+
+/* Controller: Just Controller (Repeat, Prev, Play/Pause, Next) */
+.aquamusic-controller-bar {
+    background-color: rgba(255, 255, 255, 0.09);
+    border: 1px solid rgba(56, 189, 248, 0.30);
+    border-radius: 24px;
+    padding: 10px 20px;
+    box-shadow: 0 14px 35px rgba(0, 0, 0, 0.35), 0 0 20px rgba(56, 189, 248, 0.18);
+}
+
+.aquamusic-ctrl-btn {
+    background-color: rgba(255, 255, 255, 0.12);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    border-radius: 20px;
+    padding: 8px 14px;
+    color: #ffffff;
+    transition-duration: 150ms;
+}
+
+.aquamusic-ctrl-btn:hover {
+    background-color: rgba(255, 255, 255, 0.25);
+    border-color: rgba(255, 255, 255, 0.40);
+}
+
+.aquamusic-play-btn {
+    background-color: #38bdf8;
+    border: none;
+    border-radius: 24px;
+    padding: 10px 18px;
+    color: #0b1120;
+    box-shadow: 0 6px 20px rgba(56, 189, 248, 0.60);
+    transition-duration: 150ms;
+}
+
+.aquamusic-play-btn:hover {
+    background-color: #7dd3fc;
+    box-shadow: 0 8px 24px rgba(125, 211, 252, 0.65);
+}
+
+/* ------------------------------------------------------------------------- */
+/* 3. Mode 2: Password Screen High-Specificity Theme Overrides                */
+/* Single unified translucent frosted-glass modal enclosing all login items  */
+/* ------------------------------------------------------------------------- */
+#lockDialogGroup .unlock-dialog .login-dialog-prompt-layout,
+.unlock-dialog .login-dialog-prompt-layout,
+.login-dialog-prompt-layout {
+    background-color: transparent !important;
+    background: transparent !important;
+    border: none !important;
+    border-radius: 0px !important;
+    box-shadow: none !important;
+    padding: 0px !important;
+    margin: 0px !important;
+}
+
+/* Single unified translucent frosted-glass modal card */
+.aquamusic-auth-modal {
+    background-color: rgba(14, 18, 26, 0.60) !important;
+    border: 1.5px solid rgba(56, 189, 248, 0.38) !important;
+    border-radius: 28px !important;
+    padding: 24px 24px 20px 24px !important;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65), 0 0 35px rgba(56, 189, 248, 0.22) !important;
+    width: 388px !important;
+    min-width: 388px !important;
+    max-width: 388px !important;
+}
+
+.login-dialog-button-box {
+    margin-bottom: 0px !important;
+    padding-bottom: 0px !important;
+    spacing: 0px !important;
+    width: 340px !important;
+}
+
+.login-dialog-button.cancel-button {
+    display: none !important;
+    width: 0px !important;
+    height: 0px !important;
+    min-width: 0px !important;
+    max-width: 0px !important;
+    padding: 0px !important;
+    margin: 0px !important;
+    border: none !important;
+}
+
+#lockDialogGroup .unlock-dialog .login-dialog-prompt-entry,
+.unlock-dialog .login-dialog-prompt-entry,
+.login-dialog-prompt-entry {
+    background-color: rgba(255, 255, 255, 0.10) !important;
+    border: 1.5px solid rgba(56, 189, 248, 0.45) !important;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.12) !important;
+    border-radius: 16px 16px 0px 0px !important;
+    padding: 10px 20px !important;
+    margin-bottom: 0px !important;
+    color: #ffffff !important;
+    font-size: 15px !important;
+    box-shadow: none !important;
+    transition-duration: 200ms !important;
+    width: 340px !important;
+    min-width: 340px !important;
+    max-width: 340px !important;
+    text-align: center !important;
+}
+
+#lockDialogGroup .unlock-dialog .login-dialog-prompt-entry:focus,
+.unlock-dialog .login-dialog-prompt-entry:focus,
+.login-dialog-prompt-entry:focus {
+    border-color: #7dd3fc !important;
+    box-shadow: 0 0 16px rgba(56, 189, 248, 0.40) !important;
+}
+
+.user-widget.vertical .user-widget-label,
+.user-widget-label {
+    font-size: 17px !important;
+    font-weight: 700 !important;
+    color: #ffffff !important;
+    text-shadow: 0 2px 6px rgba(0, 0, 0, 0.70) !important;
+    margin-top: 4px !important;
+    margin-bottom: 18px !important;
+}
+
+.login-dialog-button {
+    background-color: rgba(255, 255, 255, 0.12) !important;
+    border: 1px solid rgba(255, 255, 255, 0.22) !important;
+    border-radius: 18px !important;
+    color: #ffffff !important;
+    padding: 8px 16px !important;
+    transition-duration: 150ms !important;
+}
+
+.login-dialog-button:hover,
+.login-dialog-button:focus {
+    background-color: rgba(255, 255, 255, 0.24) !important;
+    border-color: rgba(255, 255, 255, 0.42) !important;
+}
+
+/* Mode 2 Docked Song Pill Under Entry (Matched 340px vertices) */
+.aquamusic-mini-pill {
+    background-color: rgba(255, 255, 255, 0.08) !important;
+    border: 1.5px solid rgba(56, 189, 248, 0.45) !important;
+    border-top: none !important;
+    border-radius: 0px 0px 16px 16px !important;
+    padding: 0px !important;
+    margin-top: 0px !important;
+    width: 340px !important;
+    min-width: 340px !important;
+    max-width: 340px !important;
+    box-shadow: none !important;
+}
+
+.aquamusic-mini-art {
+    width: 34px;
+    height: 34px;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    background-size: cover;
+    background-position: center;
+}
+
+.aquamusic-mini-title {
+    font-weight: 600;
+    font-size: 12px;
+    color: #ffffff;
+}
+
+.aquamusic-mini-artist {
+    font-weight: 400;
+    font-size: 10px;
+    color: rgba(255, 255, 255, 0.70);
+}
+
+.aquamusic-mini-play-btn {
+    background-color: #38bdf8;
+    border: none;
+    border-radius: 14px;
+    padding: 6px 10px;
+    color: #0b1120;
+    box-shadow: 0 2px 10px rgba(56, 189, 248, 0.45);
+}
+
+.aquamusic-mini-play-btn:hover {
+    background-color: #7dd3fc;
+}

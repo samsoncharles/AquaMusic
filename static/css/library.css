@@ -307,29 +307,35 @@
 .song-row.active-playing {
   background-color: var(--accent-dim);
   color: var(--accent-text);
+  border-left: 3px solid var(--accent);
+  box-shadow: inset 0 0 16px var(--accent-dim);
 }
 
 .song-row.active-playing .song-title-cell {
   color: var(--accent);
+  font-weight: 700;
 }
 
-/* Smooth Active Row Highlight Pulse */
+/* Dynamic theme-adaptive pulse */
 @keyframes rowJumpPulse {
   0% {
     background-color: var(--accent-dim);
+    box-shadow: 0 0 0 0 var(--accent-glow);
   }
-  30% {
-    background-color: rgba(99, 102, 241, 0.35);
-    box-shadow: inset 0 0 12px rgba(99, 102, 241, 0.4);
+  35% {
+    background-color: color-mix(in srgb, var(--accent) 32%, transparent);
+    box-shadow: 0 0 18px 2px var(--accent-glow), inset 0 0 14px var(--accent-glow);
+    transform: scale(1.006);
   }
   100% {
     background-color: var(--accent-dim);
-    box-shadow: none;
+    box-shadow: inset 0 0 16px var(--accent-dim);
+    transform: scale(1.0);
   }
 }
 
 .song-row.jump-pulse {
-  animation: rowJumpPulse 0.8s ease-out;
+  animation: rowJumpPulse 0.9s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 /* Scroll Jump Loading Theme Overlay */
@@ -748,40 +754,106 @@ mark {
   text-overflow: ellipsis;
 }
 
-/* Responsiveness: Collapse columns on narrow screen dimensions */
-@media (max-width: 900px) {
-  /* Keep the core list fields aligned on tablet-sized displays. */
-  .song-row > div:nth-child(4), .song-row > div:nth-child(5),
-  .song-row > div:nth-child(6), .song-row > div:nth-child(8),
-  .song-table-header > div:nth-child(4), .song-table-header > div:nth-child(5),
-  .song-table-header > div:nth-child(6), .song-table-header > div:nth-child(8) {
-    display: none;
-  }
-  .song-row {
-    grid-template-columns: 48px minmax(180px, 2fr) minmax(100px, 1fr) 80px !important;
-  }
+/* Responsiveness: Samsung Music OneUI 2-line list item on mobile & APK screens */
+@media (max-width: 800px) {
+  /* Hide spreadsheet table header on phones */
   .song-table-header {
-    grid-template-columns: 48px minmax(180px, 2fr) minmax(100px, 1fr) 80px !important;
+    display: none !important;
   }
-  /* For playlists (with 6th column: blacklist button) */
-  .song-row[style*="48px"] {
-    grid-template-columns: 48px minmax(180px, 2fr) minmax(100px, 1fr) 80px 48px !important;
-  }
-}
 
-@media (max-width: 600px) {
-  /* Mobile retains artwork, title, duration, and the action menu. */
-  .song-row > div:nth-child(3), .song-table-header > div:nth-child(3) {
-    display: none;
-  }
   .song-row {
-    grid-template-columns: 48px 1fr 80px 48px !important;
+    display: grid !important;
+    grid-template-columns: 46px 1fr auto !important;
+    grid-template-rows: auto auto !important;
+    grid-template-areas:
+      "art title dur"
+      "art artist dur" !important;
+    align-items: center !important;
+    padding: 8px 12px !important;
+    min-height: 60px !important;
+    height: auto !important;
+    gap: 2px 12px !important;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05) !important;
+    border-radius: 10px !important;
+    margin: 1px 4px !important;
+    transition: background-color 0.15s ease !important;
   }
-  .song-table-header {
-    grid-template-columns: 48px 1fr 80px 48px !important;
+
+  .song-thumbnail-wrapper {
+    grid-area: art !important;
+    width: 46px !important;
+    height: 46px !important;
+    min-width: 46px !important;
+    border-radius: 8px !important;
+    overflow: hidden !important;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35) !important;
   }
-  .song-row[style*="48px"] {
-    grid-template-columns: 48px 1fr 80px 48px !important;
+
+  .song-thumbnail-wrapper img,
+  .song-row-art {
+    width: 100% !important;
+    height: 100% !important;
+    object-fit: cover !important;
+    border-radius: 8px !important;
+  }
+
+  .song-title-cell {
+    grid-area: title !important;
+    font-size: 0.92rem !important;
+    font-weight: 600 !important;
+    color: var(--text-primary) !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    line-height: 1.3 !important;
+    align-self: end !important;
+    padding: 0 !important;
+  }
+
+  /* Artist & Album as secondary subtitle */
+  .song-row > div:nth-child(3) {
+    grid-area: artist !important;
+    display: block !important;
+    font-size: 0.78rem !important;
+    color: var(--text-secondary) !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    line-height: 1.3 !important;
+    align-self: start !important;
+    padding: 0 !important;
+  }
+
+  /* Hide extra desktop columns */
+  .song-row > div:nth-child(4),
+  .song-row > div:nth-child(5),
+  .song-row > div:nth-child(6),
+  .song-row > div:nth-child(8) {
+    display: none !important;
+  }
+
+  /* Duration on right side */
+  .song-row > div:nth-child(7),
+  .folder-songs-table-body .song-row > div:nth-child(5),
+  #playlist-content-table .song-row > div:nth-child(5) {
+    grid-area: dur !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: flex-end !important;
+    font-size: 0.78rem !important;
+    color: var(--text-muted) !important;
+    font-variant-numeric: tabular-nums !important;
+    padding-left: 6px !important;
+  }
+
+  .song-row.active-playing {
+    background: rgba(138, 43, 226, 0.15) !important;
+    border-left: 3px solid var(--accent, #a855f7) !important;
+  }
+
+  .song-row.active-playing .song-title-cell {
+    color: var(--accent, #c084fc) !important;
+    font-weight: 700 !important;
   }
 }
 .song-row.drag-over {

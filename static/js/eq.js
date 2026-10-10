@@ -40,12 +40,18 @@ class EqualizerManager {
     // Bind drawer triggers
     const btnToggle = document.getElementById('btn-eq-toggle');
     if (btnToggle) {
-      btnToggle.addEventListener('click', () => this.togglePanel());
+      btnToggle.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.togglePanel();
+      });
     }
 
     const btnClose = document.getElementById('btn-eq-close');
     if (btnClose) {
-      btnClose.addEventListener('click', () => this.togglePanel(false));
+      btnClose.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.togglePanel(false);
+      });
     }
 
     // Preset dropdown change
@@ -59,6 +65,17 @@ class EqualizerManager {
     if (btnReset) {
       btnReset.addEventListener('click', () => this.applyPreset('flat'));
     }
+
+    // Auto-minimize Equalizer panel when clicking anywhere outside it
+    document.addEventListener('pointerdown', (e) => {
+      const panel = document.getElementById('eq-panel');
+      const toggleBtn = document.getElementById('btn-eq-toggle');
+      if (panel && panel.classList.contains('show')) {
+        if (!panel.contains(e.target) && (!toggleBtn || !toggleBtn.contains(e.target))) {
+          this.togglePanel(false);
+        }
+      }
+    });
   }
 
   togglePanel(forceState = null) {
@@ -81,13 +98,14 @@ class EqualizerManager {
     this.frequencies.forEach((freq, index) => {
       const col = document.createElement('div');
       col.className = 'eq-slider-col';
+      col.id = `eq-col-${index}`;
 
       // Format label (e.g. 32Hz, 1kHz)
       const label = freq >= 1000 ? `${freq / 1000}k` : `${freq}`;
 
       col.innerHTML = `
-        <span class="eq-value" id="eq-val-${index}">0</span>
-        <input type="range" id="eq-slider-${index}" min="-12" max="12" step="1" value="0">
+        <span class="eq-value" id="eq-val-${index}">0 dB</span>
+        <input type="range" id="eq-slider-${index}" orient="vertical" min="-12" max="12" step="1" value="0" aria-label="${label}Hz Equalizer Slider">
         <span class="eq-slider-label">${label}</span>
       `;
 
@@ -132,10 +150,15 @@ class EqualizerManager {
   }
 
   setBandGain(index, dbValue, shouldSave = true) {
-    // Apply to UI text
+    // Apply to UI text with dB units
     const display = document.getElementById(`eq-val-${index}`);
     if (display) {
-      display.innerText = (dbValue > 0 ? `+${dbValue}` : dbValue);
+      display.innerText = dbValue > 0 ? `+${dbValue} dB` : (dbValue === 0 ? '0 dB' : `${dbValue} dB`);
+    }
+
+    const col = document.getElementById(`eq-col-${index}`);
+    if (col) {
+      col.classList.toggle('active-band', dbValue !== 0);
     }
 
     // Apply to Audio node

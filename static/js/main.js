@@ -12,74 +12,130 @@ class MainApp {
   }
 
   async boot() {
-    const bootStartedAt = performance.now();
-    // Restore settings/theme/playback preferences before any manager reads
-    // localStorage. The source of truth is the per-user SQLite database.
-    await window.persistence.init();
     try {
-      window.onlineTracks = JSON.parse(localStorage.getItem('wavevault_online_tracks') || '{}');
-    } catch (_) {
-      window.onlineTracks = {};
+      // 1. Concurrently restore settings/theme/playback preferences and load library
+      const initSafe = async (fn, name) => {
+        try {
+          if (typeof fn === 'function') await fn();
+        } catch (err) {
+          console.warn(`[Boot] ${name} initialization:`, err.message || err);
+        }
+      };
+
+      try {
+        window.onlineTracks = JSON.parse(localStorage.getItem('wavevault_online_tracks') || '{}');
+      } catch (_) {
+        window.onlineTracks = {};
+      }
+      this.detectOS();
+
+      // Parallelize persistence and core sub-managers
+      await Promise.allSettled([
+        initSafe(() => window.persistence?.init(), 'Persistence'),
+        initSafe(() => window.themes?.init(), 'Themes'),
+        initSafe(() => window.ratings?.init(), 'Ratings'),
+        initSafe(() => window.settings?.init(), 'Settings'),
+        initSafe(() => window.playlists?.init(), 'Playlists'),
+        initSafe(() => window.waveformSeekbar?.init(), 'Waveform'),
+        initSafe(() => window.lyrics?.init(), 'Lyrics'),
+        initSafe(() => window.eq?.init(), 'Equalizer'),
+        initSafe(() => window.keyboard?.init(), 'Keyboard'),
+        initSafe(() => window.contextMenu?.init(), 'ContextMenu'),
+        initSafe(() => window.tagger?.init(), 'Tagger'),
+        initSafe(() => window.sleepTimer?.init(), 'SleepTimer'),
+        initSafe(() => window.wakeLock?.init(), 'WakeLock'),
+        initSafe(() => window.accessManager?.init(), 'AccessManager')
+      ]);
+
+      // 2. Load library database
+      await initSafe(() => window.library?.load(), 'Library');
+
+      // 3. Render initial songs view & sidebar
+      this.bindSidebarNavigation();
+      if (window.views?.updateSidebarDownloads) {
+        window.views.updateSidebarDownloads();
+      }
+      this.switchView('songs');
+
+      // 4. Setup mobile gestures & idle cursor
+      this.initMobileGestures();
+      this.initIdleCursor();
+
+      // 5. Restore last active session playhead states
+      try {
+        this.restoreLastSession();
+      } catch (err) {
+        console.warn('[Boot] Restore session error:', err);
+      }
+
+      // 6. Background non-blocking artwork preload
+      setTimeout(() => {
+        try {
+          const initialTracks = (window.library?.visibleTracksList || []).slice(0, 12);
+          initialTracks.forEach(t => {
+            const img = new Image();
+            img.src = `/api/art/${t.id}`;
+          });
+        } catch (_) {}
+      }, 300);
+
+    } catch (criticalBootErr) {
+      console.error('[Boot] Critical boot error:', criticalBootErr);
+    } finally {
+      window.__appBootFinished = true;
+      const loader = document.getElementById('loading-screen');
+      if (loader) {
+        loader.style.transition = 'opacity 0.2s ease';
+        loader.style.opacity = '0';
+        setTimeout(() => {
+          loader.style.display = 'none';
+        }, 200);
+      }
     }
-    // 1. Determine local OS path separator
-    this.detectOS();
-
-    // 2. Initialize all helper sub-managers
-    window.themes.init();
-    await window.ratings.init();
-    window.settings.init();
-    await window.playlists.init();
-    window.waveformSeekbar.init();
-    window.lyrics.init();
-    window.eq.init();
-    window.keyboard.init();
-    window.contextMenu.init();
-    window.tagger.init();
-    if (window.sleepTimer) window.sleepTimer.init();
-    if (window.wakeLock) window.wakeLock.init();
-
-    // 3. Load library database
-    await window.library.load();
-
-    // 4. Register sidebar navigation links clicks
-    this.bindSidebarNavigation();
-
-    // 5. Setup mobile swiping sheet and gestures
-    this.initMobileGestures();
-
-    // 6. Render Smart Playlists submenu lists
-
-    // 7. Hide boot loading screen with a fade
-    // Desktop WebEngine can initialise much faster than a normal browser.
-    // Keep the same visible loading animation long enough to avoid a blank
-    // window flash and make startup feel consistent with the web version.
-    const minimumLoaderTime = 700;
-    const remainingLoaderTime = minimumLoaderTime - (performance.now() - bootStartedAt);
-    if (remainingLoaderTime > 0) {
-      await new Promise(resolve => setTimeout(resolve, remainingLoaderTime));
-    }
-
-    const loader = document.getElementById('loading-screen');
-    if (loader) {
-      loader.style.transition = 'opacity 0.4s ease';
-      loader.style.opacity = '0';
-      setTimeout(() => loader.style.display = 'none', 400);
-    }
-
-    // 8. Restore last active session playhead states
-    this.restoreLastSession();
   }
 
   detectOS() {
-    // Basic test if paths contain backslashes (Windows)
-    const testPath = Object.values(window.library.tracks)[0]?.path || '';
-    if (testPath.includes('\\')) {
-      this.pathSeparator = '\\';
-      this.isWindows = true;
-    } else {
+    try {
+      const tracks = window.library?.tracks ? Object.values(window.library.tracks) : [];
+      const testPath = tracks[0]?.path || '';
+      if (testPath.includes('\\')) {
+        this.pathSeparator = '\\';
+        this.isWindows = true;
+      } else {
+        this.pathSeparator = '/';
+        this.isWindows = false;
+      }
+    } catch (_) {
       this.pathSeparator = '/';
       this.isWindows = false;
     }
+  }
+
+  initIdleCursor() {
+    let idleTimer = null;
+    const IDLE_TIMEOUT_MS = 3000;
+
+    const wakeCursor = () => {
+      document.body.classList.remove('cursor-hidden');
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        // Keep cursor visible if user is actively focused in an editable input
+        const active = document.activeElement;
+        const isEditing = active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable);
+        if (!isEditing) {
+          document.body.classList.add('cursor-hidden');
+        }
+      }, IDLE_TIMEOUT_MS);
+    };
+
+    window.addEventListener('mousemove', wakeCursor, { passive: true });
+    window.addEventListener('mousedown', wakeCursor, { passive: true });
+    window.addEventListener('wheel', wakeCursor, { passive: true });
+    window.addEventListener('touchstart', wakeCursor, { passive: true });
+    window.addEventListener('keydown', wakeCursor, { passive: true });
+
+    // Start initial timer
+    wakeCursor();
   }
 
   bindSidebarNavigation() {
@@ -92,7 +148,7 @@ class MainApp {
       });
     });
 
-    // Global sidebar context menu
+    // Global sidebar handlers (context menu and click event delegation)
     const sidebar = document.getElementById('sidebar');
     if (sidebar) {
       sidebar.addEventListener('contextmenu', (e) => {
@@ -102,16 +158,136 @@ class MainApp {
         e.preventDefault();
         if (window.contextMenu) window.contextMenu.showForSidebar(e.clientX, e.clientY);
       });
+
+      sidebar.addEventListener('click', (e) => {
+        const item = e.target.closest('.sidebar-item');
+        if (item && item.dataset.view) {
+          e.preventDefault();
+          this.switchView(item.dataset.view);
+        }
+      });
+
+      // Drag-over and drop handling across sidebar items (Playlists, Collections, Downloadeds, Favorites, Queue)
+      sidebar.addEventListener('dragover', (e) => {
+        const item = e.target.closest('.sidebar-item');
+        if (item && item.dataset.view) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'copy';
+          item.classList.add('drag-over');
+        }
+      });
+
+      sidebar.addEventListener('dragleave', (e) => {
+        const item = e.target.closest('.sidebar-item');
+        if (item) item.classList.remove('drag-over');
+      });
+
+      sidebar.addEventListener('drop', async (e) => {
+        const item = e.target.closest('.sidebar-item');
+        if (!item || !item.dataset.view) return;
+        e.preventDefault();
+        item.classList.remove('drag-over');
+
+        const trackId = e.dataTransfer.getData('text/plain');
+        if (!trackId) return;
+
+        const track = (window.library?.tracks && window.library.tracks[trackId]) || (window.onlineTracks && window.onlineTracks[trackId]);
+        const view = item.dataset.view;
+
+        if (view.startsWith('playlist-')) {
+          const plId = view.replace('playlist-', '');
+          if (window.playlists) {
+            window.playlists.addTrackToPlaylist(plId, trackId);
+          }
+        } else if (view.startsWith('downloaded-')) {
+          const folderName = decodeURIComponent(view.replace('downloaded-', ''));
+          if (track && window.views) {
+            track.playlist_folder = folderName;
+            track.is_playlist_track = true;
+            window.onlineTracks = window.onlineTracks || {};
+            window.onlineTracks[track.id] = track;
+            if (window.views.cachedDownloads) {
+              if (!window.views.cachedDownloads.some(t => String(t.id) === String(track.id))) {
+                window.views.cachedDownloads.push(track);
+              }
+              window.views.updateSidebarDownloads();
+            }
+            window.toast?.show(`Added "${track.title}" to ${folderName}`, 'success');
+          }
+        } else if (view === 'downloads') {
+          if (track && window.views) {
+            track.is_downloaded = true;
+            window.onlineTracks = window.onlineTracks || {};
+            window.onlineTracks[track.id] = track;
+            if (window.views.cachedDownloads) {
+              if (!window.views.cachedDownloads.some(t => String(t.id) === String(track.id))) {
+                window.views.cachedDownloads.unshift(track);
+              }
+              window.views.updateSidebarDownloads();
+            }
+            window.toast?.show(`Added "${track.title}" to Downloadeds`, 'success');
+          }
+        } else if (view === 'favorites') {
+          if (window.ratings) {
+            window.ratings.setRating(trackId, 5);
+            window.toast?.show(`Added "${track?.title || 'track'}" to Liked Music`, 'success');
+          }
+        } else if (view === 'queue') {
+          if (track && window.playlists) {
+            window.playlists.addToQueue(track);
+            window.toast?.show(`Added "${track.title}" to Active Queue`, 'success');
+          }
+        }
+      });
     }
 
-    // Main links
-    document.querySelectorAll('#sidebar nav .sidebar-item').forEach(item => {
-      item.addEventListener('click', (e) => {
-        e.preventDefault();
-        const view = item.dataset.view;
-        if (view) this.switchView(view);
-      });
-    });
+    // Sidebar Collapsible Sections (Collections & User Playlists Show/Hide)
+    const initCollapsible = (headerId, btnId, containerId, iconId, storageKey) => {
+      const header = headerId ? document.getElementById(headerId) : null;
+      const btn = btnId ? document.getElementById(btnId) : null;
+      const container = document.getElementById(containerId);
+      const icon = iconId ? document.getElementById(iconId) : null;
+      if (!container) return;
+
+      const isCollapsed = localStorage.getItem(storageKey) === 'true';
+      if (isCollapsed) {
+        container.style.display = 'none';
+        if (icon) icon.style.transform = 'rotate(-90deg)';
+      } else {
+        container.style.display = 'flex';
+        container.style.flexDirection = 'column';
+        if (icon) icon.style.transform = 'rotate(0deg)';
+      }
+
+      const toggle = (e) => {
+        if (e) {
+          // If clicked an action button inside the header other than the collapse toggle button, don't toggle
+          const clickedBtn = e.target.closest('button');
+          if (clickedBtn && clickedBtn !== btn) {
+            return;
+          }
+          e.stopPropagation();
+        }
+        const currentlyHidden = container.style.display === 'none';
+        container.style.display = currentlyHidden ? 'flex' : 'none';
+        if (currentlyHidden) {
+          container.style.flexDirection = 'column';
+        }
+        if (icon) icon.style.transform = currentlyHidden ? 'rotate(0deg)' : 'rotate(-90deg)';
+        localStorage.setItem(storageKey, currentlyHidden ? 'false' : 'true');
+      };
+
+      if (header) {
+        header.style.cursor = 'pointer';
+        header.addEventListener('click', toggle);
+      }
+      if (btn && btn !== header) {
+        btn.addEventListener('click', toggle);
+      }
+    };
+
+    initCollapsible('sidebar-collections-header', 'btn-toggle-collections-collapse', 'sidebar-downloaded-collections', 'icon-toggle-collections', 'wavevault_collapse_collections');
+    initCollapsible('sidebar-playlists-header', 'btn-toggle-playlists-collapse', 'user-playlists-list', 'icon-toggle-playlists', 'wavevault_collapse_playlists');
 
 
     // Hamburger button (mobile Drawer toggle & desktop collapse toggle)
@@ -325,8 +501,6 @@ class MainApp {
           // Sync Settings Modal Checkbox
           const chkCrossfade = document.getElementById('setting-crossfade-enabled');
           if (chkCrossfade) chkCrossfade.checked = newState;
-          
-          window.toast.show(`Crossfade transitions ${newState ? 'enabled' : 'disabled'}`, 'info');
         }
       });
     }
@@ -617,6 +791,11 @@ class MainApp {
       window.views.renderQueueView();
     } else if (viewName === 'online') {
       window.views.renderOnlineView();
+    } else if (viewName === 'downloads') {
+      window.views.renderDownloadsView();
+    } else if (viewName.startsWith('downloaded-')) {
+      const folderName = decodeURIComponent(viewName.replace('downloaded-', ''));
+      window.views.renderDownloadedAlbumView(folderName);
     } else if (viewName.startsWith('playlist-')) {
       const plId = viewName.replace('playlist-', '');
       window.views.renderPlaylistView(plId);
@@ -626,6 +805,12 @@ class MainApp {
     document.getElementById('main-layout').classList.remove('sidebar-open');
     if (window.innerWidth <= 1080) {
       this.toggleNowPlayingPanel(false);
+    }
+
+    if (window.player && window.player.currentTrack) {
+      setTimeout(() => {
+        window.player.syncPlayingRowToCurrentView(window.player.currentTrack.id);
+      }, 120);
     }
   }
 

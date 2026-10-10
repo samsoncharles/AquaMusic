@@ -41,7 +41,6 @@ class KeyboardManager {
         if (window.player) {
           const seekVal = event.shiftKey ? -30 : -5;
           window.player.seekRelative(seekVal);
-          window.toast.show(`Seek ${seekVal > 0 ? '+' : ''}${seekVal}s`, 'info', 1000);
         }
         break;
 
@@ -51,7 +50,6 @@ class KeyboardManager {
         if (window.player) {
           const seekVal = event.shiftKey ? 30 : 5;
           window.player.seekRelative(seekVal);
-          window.toast.show(`Seek ${seekVal > 0 ? '+' : ''}${seekVal}s`, 'info', 1000);
         }
         break;
 
@@ -61,7 +59,6 @@ class KeyboardManager {
         if (window.player) {
           const targetVol = Math.min(1.0, window.player.volume + 0.05);
           window.player.setVolume(targetVol);
-          window.toast.show(`Volume: ${Math.round(targetVol * 100)}%`, 'info', 1000);
         }
         break;
 
@@ -71,7 +68,6 @@ class KeyboardManager {
         if (window.player) {
           const targetVol = Math.max(0.0, window.player.volume - 0.05);
           window.player.setVolume(targetVol);
-          window.toast.show(`Volume: ${Math.round(targetVol * 100)}%`, 'info', 1000);
         }
         break;
 
@@ -108,6 +104,7 @@ class KeyboardManager {
       // L: Toggle lyrics overlay
       case 'l':
       case 'L':
+        event.preventDefault();
         if (window.lyrics) window.lyrics.togglePanel();
         break;
 

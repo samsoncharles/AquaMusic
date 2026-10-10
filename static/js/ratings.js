@@ -2,17 +2,21 @@
 class RatingsManager {
   constructor() {
     this.ratings = {};
+    this.saveTimer = null;
   }
 
   async init() {
+    await this.loadRatings();
+  }
+
+  async loadRatings() {
     try {
       const saved = await window.api.getState('ratings');
       if (saved && typeof saved === 'object') {
         this.ratings = saved;
+        localStorage.setItem('wavevault_ratings', JSON.stringify(this.ratings));
       } else {
-        // One-time migration from the older WebEngine-only store.
-        try { this.ratings = JSON.parse(localStorage.getItem('wavevault_ratings') || '{}'); } catch (_) { this.ratings = {}; }
-        await window.api.saveState('ratings', this.ratings);
+        this.ratings = {};
       }
     } catch (error) {
       console.warn('Could not load ratings from database.', error);
@@ -25,14 +29,21 @@ class RatingsManager {
   }
 
   /**
-   * Sets and saves a track's star rating.
+   * Sets and saves a track's star rating with zero latency and debounced background persistence.
    */
-  setRating(trackId, rating, skipToast = false) {
+  setRating(trackId, rating, skipToast = true) {
     this.ratings[trackId] = rating;
-    localStorage.setItem('wavevault_ratings', JSON.stringify(this.ratings));
-    window.api.saveState('ratings', this.ratings).catch(error =>
-      console.warn('Could not save ratings to database.', error)
-    );
+    try {
+      localStorage.setItem('wavevault_ratings', JSON.stringify(this.ratings));
+    } catch (_) {}
+
+    // Debounced background database save (avoids freezing UI or hammering SQLite)
+    clearTimeout(this.saveTimer);
+    this.saveTimer = setTimeout(() => {
+      window.api.saveState('ratings', this.ratings).catch(error =>
+        console.warn('Could not save ratings to database.', error)
+      );
+    }, 450);
     
     // Notify lists and library details to refresh rating columns
     if (window.library) {

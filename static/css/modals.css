@@ -3,12 +3,12 @@
   position: fixed;
   top: 0;
   right: 0;
-  bottom: var(--player-height);
+  bottom: 0;
   left: 0;
   background-color: var(--bg-overlay);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
-  z-index: 900;
+  z-index: 2500;
   display: flex;
   align-items: flex-start; /* Fix flexbox top cutoff */
   justify-content: center;

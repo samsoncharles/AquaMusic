@@ -32,18 +32,19 @@ window.persistence = {
   },
 
 
-  async init() {
+  async loadPreferences() {
     try {
       const stored = await window.api.getState(this.key);
-      if (stored && typeof stored === 'object' && Object.keys(stored).length) {
+      if (stored && typeof stored === 'object' && Object.keys(stored).length > 0) {
         this.apply(stored);
-      } else {
-        // First run: preserve any existing WebEngine profile preferences.
-        await window.api.saveState(this.key, this.snapshot());
       }
-    } catch (error) {
-      console.warn('Desktop preference database unavailable; using localStorage.', error);
+    } catch (e) {
+      console.warn('Could not load preferences from database:', e);
     }
+  },
+
+  async init() {
+    await this.loadPreferences();
 
     try {
       const playback = await window.api.getState('playback');
@@ -65,9 +66,13 @@ window.persistence = {
     };
     this.ready = true;
     window.addEventListener('pagehide', () => {
+      const headers = { 'Content-Type': 'application/json' };
+      if (window.api?.getClientId) {
+        headers['X-Aqua-Client-Id'] = window.api.getClientId();
+      }
       fetch(`/api/state/${this.key}`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify(this.snapshot()),
         keepalive: true
       }).catch(() => {});

@@ -53,7 +53,10 @@ class LibraryManager {
       this.applyFiltersAndSorts();
     } catch (err) {
       console.error("[Library Manager] Loading failed", err);
-      window.toast.show("Could not load music library", "error");
+      const isUnauthorized = err && (String(err.message).includes('401') || String(err.message).toLowerCase().includes('unauthorized'));
+      if (!isUnauthorized) {
+        window.toast.show("Could not load music library", "error");
+      }
     }
   }
 
@@ -81,12 +84,26 @@ class LibraryManager {
   updateTrackProperties(trackId, props) {
     if (this.tracks[trackId]) {
       Object.assign(this.tracks[trackId], props);
-      this.syncRatingsAndPlayCounts();
-      this.applyFiltersAndSorts();
 
-      // Trigger virtual list redraw
-      if (this.virtualList) {
-        this.virtualList.refresh();
+      // Instant O(1) update of rendered row without freezing the main UI thread
+      const row = document.querySelector(`.song-row[data-id="${trackId}"]`);
+      if (row) {
+        if (props.rating !== undefined) {
+          const isFav = props.rating >= 4;
+          row.classList.toggle('is-favorite', isFav);
+          const starCell = row.querySelector('.col-rating');
+          if (starCell) {
+            starCell.textContent = props.rating > 0 ? '★'.repeat(Math.round(props.rating)) : '—';
+          }
+        }
+      }
+
+      // Only re-filter if currently viewing the Favorites playlist view
+      if (window.mainApp && window.mainApp.currentView === 'favorites') {
+        this.applyFiltersAndSorts();
+        if (this.virtualList) {
+          this.virtualList.refresh();
+        }
       }
     }
   }
@@ -486,6 +503,12 @@ class LibraryManager {
       this.virtualList = new CustomVirtualList(viewport, content, this.rowHeight, this.visibleTracksList, (row, track, index) => {
         this.renderRowMarkup(row, track, index);
       });
+
+      if (window.player && window.player.currentTrack) {
+        requestAnimationFrame(() => {
+          this.scrollToTrack(window.player.currentTrack.id);
+        });
+      }
     }
   }
 
@@ -520,63 +543,53 @@ class LibraryManager {
 
   scrollToTrack(trackId) {
     if (!this.virtualList || !this.visibleTracksList) return;
-    const index = this.visibleTracksList.findIndex(t => t.id === trackId);
+    const tid = String(trackId);
+    const index = this.visibleTracksList.findIndex(t => String(t.id) === tid);
     if (index === -1) return;
 
     const viewport = document.getElementById('songs-scroll-viewport');
     if (!viewport) return;
 
-    const targetScroll = Math.max(0, index * this.rowHeight - (viewport.clientHeight / 2) + (this.rowHeight / 2));
+    const vHeight = viewport.clientHeight > 0 ? viewport.clientHeight : (window.innerHeight - 200);
+    const targetScroll = Math.max(0, index * this.rowHeight - (vHeight / 2) + (this.rowHeight / 2));
     const currentScroll = viewport.scrollTop;
     const distance = Math.abs(currentScroll - targetScroll);
 
-    if (distance < 5) return;
+    if (distance < 4) {
+      this.highlightRow(viewport, tid, 0);
+      return;
+    }
 
-    if (distance > 500) {
-      // Large Jump: Use sleek Loading Theme Overlay
-      this.triggerLoadingJump(viewport, targetScroll, () => {
+    // High-performance smooth cubic easing directly in-line without disruptive overlays
+    const startTime = performance.now();
+    const duration = Math.min(650, Math.max(260, Math.sqrt(distance) * 20));
+
+    const animateScroll = (now) => {
+      const elapsed = now - startTime;
+      const progress = Math.min(elapsed / duration, 1);
+      // easeOutCubic: fast start, soft deceleration
+      const ease = 1 - Math.pow(1 - progress, 3);
+      viewport.scrollTop = currentScroll + (targetScroll - currentScroll) * ease;
+      if (this.virtualList) this.virtualList.scrollUpdate();
+
+      if (progress < 1) {
+        requestAnimationFrame(animateScroll);
+      } else {
+        viewport.scrollTop = targetScroll;
         if (this.virtualList) this.virtualList.scrollUpdate();
-      }, trackId);
-    } else {
-      // Small Distance: Smooth Scroll
-      viewport.scrollTo({ top: targetScroll, behavior: 'smooth' });
-      this.highlightRow(viewport, trackId, 200);
-    }
-  }
+        this.highlightRow(viewport, tid, 40);
+      }
+    };
 
-  triggerLoadingJump(container, targetScroll, renderCallback, trackId) {
-    const parent = container.parentElement || container;
-    let overlay = parent.querySelector('.scroll-loading-overlay');
-    if (!overlay) {
-      overlay = document.createElement('div');
-      overlay.className = 'scroll-loading-overlay';
-      overlay.innerHTML = `
-        <div class="scroll-loading-spinner"></div>
-        <div class="scroll-loading-text">Navigating to track...</div>
-      `;
-      parent.appendChild(overlay);
-    }
-
-    // Show loading theme
-    overlay.classList.add('show');
-
-    setTimeout(() => {
-      // Jump scroll & update rendering
-      container.scrollTop = targetScroll;
-      if (renderCallback) renderCallback();
-
-      // Fade out loading theme
-      setTimeout(() => {
-        overlay.classList.remove('show');
-        this.highlightRow(container, trackId, 50);
-      }, 160);
-    }, 80);
+    requestAnimationFrame(animateScroll);
   }
 
   highlightRow(container, trackId, delay = 0) {
+    const tid = String(trackId);
     setTimeout(() => {
-      const activeRow = container.querySelector(`.song-row[data-id="${trackId}"]`);
+      const activeRow = container.querySelector(`.song-row[data-id="${tid}"]`);
       if (activeRow) {
+        activeRow.classList.add('active-playing');
         activeRow.classList.remove('jump-pulse');
         void activeRow.offsetWidth; // trigger reflow
         activeRow.classList.add('jump-pulse');
@@ -598,7 +611,8 @@ class LibraryManager {
    * Renders details into Virtual row nodes.
    */
   renderRowMarkup(rowElement, track, index) {
-    rowElement.className = `song-row ${window.player && window.player.currentTrack && window.player.currentTrack.id === track.id ? 'active-playing' : ''} ${track.is_online ? 'online-row' : ''}`;
+    const isCurrent = window.player && window.player.currentTrack && String(window.player.currentTrack.id) === String(track.id);
+    rowElement.className = `song-row ${isCurrent ? 'active-playing' : ''} ${track.is_online ? 'online-row' : ''}`;
     rowElement.dataset.id = track.id;
     rowElement.setAttribute('draggable', 'true');
 
@@ -706,8 +720,15 @@ class CustomVirtualList {
     this.renderedIndices = new Set();
     this.activeNodes = [];
 
-    // Bind Scroll listener
-    this.viewport.addEventListener('scroll', () => this.scrollUpdate());
+    // Bind Scroll listener with passive flag and requestAnimationFrame
+    let scrollRaf = null;
+    this.viewport.addEventListener('scroll', () => {
+      if (scrollRaf) return;
+      scrollRaf = requestAnimationFrame(() => {
+        scrollRaf = null;
+        this.scrollUpdate();
+      });
+    }, { passive: true });
 
     this.updateViewportSize();
     this.refresh();
@@ -776,3 +797,13 @@ class CustomVirtualList {
 }
 
 window.library = new LibraryManager();
+
+window.addEventListener('resize', () => {
+  if (window.library && window.library.virtualList) {
+    window.library.virtualList.updateViewportSize();
+    window.library.virtualList.scrollUpdate();
+  }
+  if (window.player && window.player.currentTrack) {
+    window.player.syncPlayingRowToCurrentView(window.player.currentTrack.id);
+  }
+});
