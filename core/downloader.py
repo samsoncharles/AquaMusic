@@ -9,9 +9,7 @@ import re
 import glob
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
-import yt_dlp
 import hashlib
-from core.cookies import get_cookie_file
 from core import extractor
 from core.safe_folder import sanitize_filename, is_safe_path, get_default_safe_folder
 
@@ -74,6 +72,11 @@ def _update_status(video_id: str, **kwargs):
         if video_id not in _download_status:
             _download_status[video_id] = {"video_id": video_id, "percent": 0, "status": "idle"}
         _download_status[video_id].update(kwargs)
+
+
+def _set_status(video_id: str, enabled: bool, **kwargs):
+    if enabled:
+        _update_status(video_id, **kwargs)
 
 
 def _make_progress_hook(callback, video_id: str):
@@ -203,6 +206,7 @@ def download_track(
     custom_title=None,
     custom_artist=None,
     on_complete_callback=None,
+    update_status: bool = True,
 ) -> dict:
     """
     Download a single track as MP3 with embedded metadata and artwork into a safe folder.
@@ -222,7 +226,7 @@ def download_track(
     existing = find_downloaded_file(video_id, download_dir)
     if existing:
         fname = os.path.basename(existing)
-        _update_status(video_id, status="completed", percent=100, filepath=existing, filename=fname)
+        _set_status(video_id, update_status, status="completed", percent=100, filepath=existing, filename=fname)
         if progress_callback:
             progress_callback({
                 "event": "complete",
@@ -245,7 +249,7 @@ def download_track(
         existing = find_downloaded_file(video_id, download_dir)
         if existing:
             fname = os.path.basename(existing)
-            _update_status(video_id, status="completed", percent=100, filepath=existing, filename=fname)
+            _set_status(video_id, update_status, status="completed", percent=100, filepath=existing, filename=fname)
             if progress_callback:
                 progress_callback({
                     "event": "complete",
@@ -262,7 +266,7 @@ def download_track(
                 "video_id": video_id,
             }
 
-        _update_status(video_id, status="starting", percent=0)
+        _set_status(video_id, update_status, status="starting", percent=0)
         url = f"https://music.youtube.com/watch?v={video_id}"
 
         # Clean out any 0-byte corrupt part files
@@ -278,11 +282,8 @@ def download_track(
             "%(title)s [%(id)s].%(ext)s",
         )
 
-        cookie_file = get_cookie_file()
-        opts = {
-            "quiet": True,
-            "no_warnings": True,
-            "format": "ba[ext=m4a]/ba[ext=webm]/bestaudio/ba",
+        extra_ydl_opts = {
+            "format": "ba[ext=m4a]/ba[ext=webm]/bestaudio/ba/b/best",
             "extract_audio": True,
             "postprocessors": [
                 {
@@ -302,48 +303,34 @@ def download_track(
             "outtmpl": output_template,
             "overwrites": True,
             "ignoreerrors": False,
-            "http_chunk_size": 10485760,           # 10MB chunk size for speed
-            "concurrent_fragment_downloads": 4,   # 4 parallel fragments per track
             "buffer_size": 16384,
             "retries": 5,
             "fragment_retries": 5,
-            "js_runtimes": {"node": {}, "quickjs": {}, "deno": {}},
-            "remote_components": ["ejs:github"],
-            "extractor_args": {
-                "youtube": {
-                    "player_client": ["android", "ios", "web_embedded"],
-                }
-            },
             "postprocessor_args": {
                 "thumbnailsconverter": ["-vf", "crop=ih:ih"],
             },
         }
-        if cookie_file:
-            opts["cookiefile"] = cookie_file
+        ffmpeg_loc = extractor.get_ffmpeg_location()
+        if ffmpeg_loc:
+            extra_ydl_opts["ffmpeg_location"] = ffmpeg_loc
+        if update_status:
+            extra_ydl_opts["progress_hooks"] = [_make_progress_hook(progress_callback, video_id)]
+            extra_ydl_opts["postprocessor_hooks"] = [_make_postprocessor_hook(progress_callback, video_id)]
 
-        # Always register progress hook so global download status is updated in real-time
-        opts["progress_hooks"] = [_make_progress_hook(progress_callback, video_id)]
-        opts["postprocessor_hooks"] = [_make_postprocessor_hook(progress_callback, video_id)]
+        opts = extractor.build_ydl_opts(
+            use_cookies=False,
+            extra_opts=extra_ydl_opts,
+        )
 
         try:
-            try:
-                with yt_dlp.YoutubeDL(opts) as ydl:
-                    info = ydl.extract_info(url, download=True)
-            except Exception as first_err:
-                if cookie_file:
-                    # Retry without cookies if cookies caused an issue
-                    try:
-                        retry_opts = dict(opts)
-                        retry_opts.pop("cookiefile", None)
-                        with yt_dlp.YoutubeDL(retry_opts) as ydl:
-                            info = ydl.extract_info(url, download=True)
-                    except Exception:
-                        raise first_err
-                else:
-                    raise first_err
+            info = extractor.extract_info_resilient(
+                [url, f"https://www.youtube.com/watch?v={video_id}"],
+                opts,
+                download=True,
+            )
 
             if not info:
-                _update_status(video_id, status="failed", error="Could not extract track info")
+                _set_status(video_id, update_status, status="failed", error="Could not extract track info")
                 return {"success": False, "error": "Failed to extract info"}
 
             title = custom_title or info.get("title") or "Unknown Title"
@@ -358,7 +345,7 @@ def download_track(
                         break
 
             if not filepath or not os.path.exists(filepath):
-                _update_status(video_id, status="failed", error="File not created")
+                _set_status(video_id, update_status, status="failed", error="File not created")
                 return {"success": False, "error": "Audio file not created"}
 
             # Rename cleanly to 'Artist - Title [id].mp3' without track numbers
@@ -383,8 +370,9 @@ def download_track(
             # Fetch companion synced LRC lyrics in background
             threading.Thread(target=fetch_and_save_lrc, args=(clean_artist, clean_title, filepath), daemon=True).start()
 
-            _update_status(
+            _set_status(
                 video_id,
+                update_status,
                 status="completed",
                 percent=100,
                 filepath=filepath,
@@ -418,7 +406,7 @@ def download_track(
         except Exception as e:
             err = str(e)
             print(f"[Downloader] Error downloading {video_id}: {err}")
-            _update_status(video_id, status="failed", error=err)
+            _set_status(video_id, update_status, status="failed", error=err)
             if progress_callback:
                 progress_callback({
                     "event": "error",

@@ -2,12 +2,14 @@ Package: aquamusic
 Version: @VERSION@
 Section: sound
 Priority: optional
-Architecture: all
+Architecture: @ARCH@
 Maintainer: AquaMusic <local@aquamusic.app>
-Depends: python3 (>= 3.8), python3-tk, ffmpeg, xdg-utils, yt-dlp | python3-yt-dlp, python3-flask, python3-mutagen, python3-pil, python3-requests
+Depends: python3 (>= 3.8), python3-tk, python3-pil, xdg-utils
 Recommends: libcap2-bin, gnome-shell
 Suggests: gnome-shell-extension-prefs
-Description: AquaMusic local music server, web player & GNOME lockscreen player
- High-performance local music server and desktop manager featuring
- an instant web player, live lyrics, dynamic aurora themes, smart
- tagger, safe downloads, and native GNOME lock screen liquid glass player.
+Description: AquaMusic self-contained local music server, web player & GNOME lockscreen player
+ High-performance, self-contained local music server and desktop manager
+ bundling yt-dlp, yt-dlp-ejs, Flask, mutagen, requests, deno, node, and
+ static ffmpeg/ffprobe alongside the instant web player, live lyrics,
+ dynamic aurora themes, smart tagger, auto-cached streaming, and native
+ GNOME lock screen liquid glass player.

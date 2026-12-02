@@ -14,11 +14,19 @@ import subprocess
 import webbrowser
 from datetime import datetime
 
-# Ensure the app root is in sys.path and current working directory
+# Ensure the app root, bundled vendor packages, and bundled bin tools are active
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 os.chdir(APP_DIR)
+_VENDOR_DIR = os.path.join(APP_DIR, "vendor")
+_BIN_DIR = os.path.join(APP_DIR, "bin")
+if os.path.isdir(_VENDOR_DIR) and _VENDOR_DIR not in sys.path:
+    sys.path.insert(0, _VENDOR_DIR)
 if APP_DIR not in sys.path:
     sys.path.insert(0, APP_DIR)
+if os.path.isdir(_BIN_DIR):
+    _cur_path = os.environ.get("PATH", "")
+    if _BIN_DIR not in _cur_path.split(os.pathsep):
+        os.environ["PATH"] = f"{_BIN_DIR}{os.pathsep}{_cur_path}" if _cur_path else _BIN_DIR
 
 REQUIRED_PACKAGES = {
     "flask": "Flask",
@@ -57,7 +65,7 @@ def check_dependencies():
 # ── CLI Fallback Mode (Headless / Terminal) ──────────────────────────────────
 def run_cli_mode(port=5000):
     print("=" * 64)
-    print("       🎵 AquaMusic Server v1.0.2 (CLI Mode)")
+    print("       🎵 AquaMusic Server v1.0.3 (CLI Mode)")
     print("=" * 64)
 
     missing = check_dependencies()
@@ -106,7 +114,7 @@ def run_gui_mode():
             # className="aquamusic" ensures GNOME Shell matches the window with aquamusic.desktop
             super().__init__(className="aquamusic")
 
-            self.title("AquaMusic Control Panel v1.0.2")
+            self.title("AquaMusic Control Panel v1.0.3")
             self.geometry("740x560")
             self.minsize(680, 500)
 
@@ -183,7 +191,7 @@ def run_gui_mode():
             lbl_title = tk.Label(title_frame, text="AquaMusic Control Panel", font=("Segoe UI", 14, "bold"), bg=self.c_panel, fg=self.c_text)
             lbl_title.pack(side=tk.LEFT)
 
-            lbl_ver = tk.Label(title_frame, text="v1.0.2", font=("Segoe UI", 10), bg=self.c_panel, fg=self.c_muted)
+            lbl_ver = tk.Label(title_frame, text="v1.0.3", font=("Segoe UI", 10), bg=self.c_panel, fg=self.c_muted)
             lbl_ver.pack(side=tk.LEFT, padx=(6, 0))
 
             # Status pill in top right

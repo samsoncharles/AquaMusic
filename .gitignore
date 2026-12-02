@@ -27,6 +27,7 @@ build/
 dist/
 packaging/build/
 packaging/dist/
+packaging/.cache/
 packaging/AquaMusic.exe
 packaging/aquamusic.res
 
@@ -37,9 +38,10 @@ packaging/aquamusic.res
 *.tar.*
 *.idsig
 
-# Whitelist release directory and its distributed packages
+# Whitelist release directory and its distributed packages (except large .deb files published via GitHub Releases)
 !release/
 !release/*
+release/*.deb
 
 # Local scratch and external reference folders
 uyube/

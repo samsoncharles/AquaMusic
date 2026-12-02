@@ -3,13 +3,33 @@
 # Runs quietly on GNOME desktop login to ensure extension is enabled.
 
 UUID="aquamusic-lockscreen@samson.mahakama"
+SYS_EXT="/usr/share/gnome-shell/extensions/$UUID"
+USER_EXT="$HOME/.local/share/gnome-shell/extensions/$UUID"
 
-if command -v gnome-extensions >/dev/null 2>&1; then
-    # Only act if we are in a GNOME desktop session
-    if [[ "${XDG_CURRENT_DESKTOP:-}" == *"GNOME"* ]] || [[ "${DESKTOP_SESSION:-}" == *"gnome"* ]]; then
+if [[ -d "$SYS_EXT" ]]; then
+    mkdir -p "$USER_EXT"
+    cp -a "$SYS_EXT"/* "$USER_EXT/" 2>/dev/null || true
+fi
+
+if [[ "${XDG_CURRENT_DESKTOP:-}" == *"GNOME"* ]] || [[ "${DESKTOP_SESSION:-}" == *"gnome"* ]]; then
+    if command -v gnome-extensions >/dev/null 2>&1; then
         if ! gnome-extensions list --enabled 2>/dev/null | grep -q "^${UUID}$"; then
             gnome-extensions enable "$UUID" 2>/dev/null || true
         fi
+    fi
+
+    if command -v gsettings >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
+        python3 - "$UUID" << 'PYEOF' 2>/dev/null || true
+import ast, subprocess, sys
+uuid = sys.argv[1]
+cur = subprocess.check_output(["gsettings", "get", "org.gnome.shell", "enabled-extensions"], text=True).strip()
+if cur.startswith("@as "):
+    cur = "[]"
+exts = list(ast.literal_eval(cur))
+if uuid not in exts:
+    exts.append(uuid)
+    subprocess.run(["gsettings", "set", "org.gnome.shell", "enabled-extensions", repr(exts)], check=False)
+PYEOF
     fi
 fi
 

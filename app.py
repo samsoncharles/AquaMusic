@@ -1,6 +1,17 @@
 import os
 import sys
 import re
+
+# Bootstrap bundled vendor packages and binaries (deno, node, ffmpeg) when present
+_APP_ROOT = os.path.dirname(os.path.abspath(__file__))
+_VENDOR_DIR = os.path.join(_APP_ROOT, "vendor")
+_BIN_DIR = os.path.join(_APP_ROOT, "bin")
+if os.path.isdir(_VENDOR_DIR) and _VENDOR_DIR not in sys.path:
+    sys.path.insert(0, _VENDOR_DIR)
+if os.path.isdir(_BIN_DIR):
+    _cur_path = os.environ.get("PATH", "")
+    if _BIN_DIR not in _cur_path.split(os.pathsep):
+        os.environ["PATH"] = f"{_BIN_DIR}{os.pathsep}{_cur_path}" if _cur_path else _BIN_DIR
 import json
 import time
 import threading
@@ -1085,6 +1096,40 @@ def auto_search():
     results = scanner.auto_search_mp3_folders()
     return jsonify({'folders': results})
 
+# Background auto-download tracking for streamed online songs (saved to server Safe Folder only)
+_stream_download_inflight = set()
+_stream_download_lock = threading.Lock()
+
+
+def _download_streamed_track_async(video_id: str):
+    """Download a streamed online track to the server's Safe Folder (Music/AquaMusic) in background."""
+    if not video_id:
+        return
+    with _stream_download_lock:
+        if video_id in _stream_download_inflight:
+            return
+        _stream_download_inflight.add(video_id)
+
+    def _run():
+        try:
+            safe_dir = get_active_safe_folder()
+            if downloader.find_downloaded_file(video_id, safe_dir):
+                return
+            downloader.download_track(
+                video_id=video_id,
+                download_dir=safe_dir,
+                on_complete_callback=lambda fp, vid: auto_import_downloaded_track(fp, vid),
+                update_status=False,
+            )
+        except Exception as exc:
+            print(f"[StreamCache] Background save error for {video_id}: {exc}")
+        finally:
+            with _stream_download_lock:
+                _stream_download_inflight.discard(video_id)
+
+    threading.Thread(target=_run, daemon=True, name=f"stream-save-{video_id[:8]}").start()
+
+
 # ── Unified Audio Streamer (Local Files + Online YouTube Proxy) ─────────────
 @app.route('/api/stream/<track_id>', methods=['GET', 'HEAD', 'OPTIONS'])
 def stream_audio(track_id):
@@ -1135,8 +1180,6 @@ def stream_audio(track_id):
     if not stream_info or not stream_info.get("url"):
         return jsonify({"error": "Could not extract stream URL for track"}), 404
 
-    stream_url = stream_info["url"]
-    ext = stream_info.get("ext", "webm")
     mime_map = {
         "webm": "audio/webm",
         "m4a": "audio/mp4",
@@ -1145,18 +1188,26 @@ def stream_audio(track_id):
         "ogg": "audio/ogg",
         "mp3": "audio/mpeg",
     }
+
+    def _build_upstream_headers(info_dict, range_header):
+        headers = {
+            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0",
+            "Referer": "https://www.youtube.com/",
+            "Origin": "https://www.youtube.com",
+        }
+        extracted_headers = info_dict.get("http_headers") or {}
+        for k, v in extracted_headers.items():
+            if v and k.lower() not in ("host", "range"):
+                headers[k] = v
+        if range_header:
+            headers["Range"] = range_header
+        return headers
+
+    stream_url = stream_info["url"]
+    ext = stream_info.get("ext", "webm")
     content_type = mime_map.get(ext, "audio/webm")
-
-    # Use static headers matching uyube's proven proxy config
-    upstream_headers = {
-        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0",
-        "Referer": "https://www.youtube.com/",
-        "Origin": "https://www.youtube.com",
-    }
-
     range_hdr = request.headers.get("Range")
-    if range_hdr:
-        upstream_headers["Range"] = range_hdr
+    upstream_headers = _build_upstream_headers(stream_info, range_hdr)
 
     try:
         upstream = _stream_session.get(
@@ -1174,13 +1225,9 @@ def stream_audio(track_id):
             refreshed = extractor.get_stream_url(track_id, force_refresh=True)
             if refreshed and refreshed.get("url"):
                 stream_url = refreshed["url"]
-                refresh_headers = {
-                    "User-Agent": "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0",
-                    "Referer": "https://www.youtube.com/",
-                    "Origin": "https://www.youtube.com",
-                }
-                if range_hdr:
-                    refresh_headers["Range"] = range_hdr
+                ext = refreshed.get("ext", ext)
+                content_type = mime_map.get(ext, "audio/webm")
+                refresh_headers = _build_upstream_headers(refreshed, range_hdr)
 
                 upstream = _stream_session.get(
                     stream_url,
@@ -1193,6 +1240,9 @@ def stream_audio(track_id):
             err_code = upstream.status_code
             upstream.close()
             return jsonify({"error": f"Upstream streaming failed with HTTP {err_code}"}), 502
+
+        if request.method == 'GET':
+            _download_streamed_track_async(track_id)
 
         resp_headers = {
             "Content-Type": content_type,

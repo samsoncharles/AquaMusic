@@ -3,6 +3,7 @@
   "description": "iOS 16 Liquid Glass Music Player & Dynamic Album Art Backdrop for GNOME Lock Screen",
   "uuid": "aquamusic-lockscreen@samson.mahakama",
   "shell-version": [
+    "45",
     "46",
     "47",
     "48",
@@ -11,6 +12,7 @@
     "51"
   ],
   "session-modes": [
+    "user",
     "unlock-dialog"
   ],
   "version": 2

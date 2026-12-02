@@ -254,7 +254,6 @@ class AquaMusicPlayer {
             this.updatePlayPauseButton();
           }).catch(err => {
             console.warn("[Player] Reconnect failed:", err);
-            this.retryAttempt = false;
             this.isPlaying = false;
             this.updatePlayPauseButton();
             window.toast.show(`Stream interrupted for "${this.currentTrack.title}". Click play to retry.`, "warning");

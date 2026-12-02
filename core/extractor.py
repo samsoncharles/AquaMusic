@@ -3,7 +3,9 @@ AquaMusic Online Extractor.
 Innertube direct search and yt-dlp metadata/stream URL extraction.
 """
 
+import os
 import re
+import shutil
 import time
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -54,26 +56,147 @@ def _extract_video_id_from_url(url: str) -> str | None:
     return None
 
 
-def _base_opts() -> dict:
-    """Lightweight yt-dlp options — matches uyube's proven config."""
+def get_bundled_bin_dir() -> str | None:
+    """Return bundled <APP_DIR>/bin directory if it exists."""
+    app_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    bin_dir = os.path.join(app_root, "bin")
+    return bin_dir if os.path.isdir(bin_dir) else None
+
+
+def ensure_bundled_runtime_paths():
+    """Prepend bundled bin directory to PATH once if present."""
+    bin_dir = get_bundled_bin_dir()
+    if bin_dir:
+        current = os.environ.get("PATH", "")
+        parts = current.split(os.pathsep) if current else []
+        if bin_dir not in parts:
+            os.environ["PATH"] = f"{bin_dir}{os.pathsep}{current}" if current else bin_dir
+
+
+def get_ffmpeg_location() -> str | None:
+    """Return directory containing ffmpeg/ffprobe, preferring bundled bin/."""
+    ensure_bundled_runtime_paths()
+    bin_dir = get_bundled_bin_dir()
+    if bin_dir and os.path.isfile(os.path.join(bin_dir, "ffmpeg")):
+        return bin_dir
+    sys_ffmpeg = shutil.which("ffmpeg")
+    return os.path.dirname(sys_ffmpeg) if sys_ffmpeg else None
+
+
+def _detect_js_runtimes() -> dict:
+    """Detect installed JS runtimes for yt-dlp EJS challenge solving."""
+    ensure_bundled_runtime_paths()
+    bin_dir = get_bundled_bin_dir()
+    runtimes = {}
+    for name, bins in (("deno", ("deno",)), ("node", ("node", "nodejs")), ("quickjs", ("qjs", "quickjs"))):
+        for bin_name in bins:
+            if bin_dir:
+                bundled = os.path.join(bin_dir, bin_name)
+                if os.path.isfile(bundled) and os.access(bundled, os.X_OK):
+                    runtimes[name] = {"path": bundled}
+                    break
+            path = shutil.which(bin_name)
+            if path:
+                runtimes[name] = {"path": path}
+                break
+    return runtimes
+
+
+def build_ydl_opts(use_cookies: bool = False, extra_opts: dict | None = None) -> dict:
+    """
+    Build resilient yt-dlp options.
+    Uses yt-dlp's adaptive default player_client selection and tries cookieless
+    extraction before falling back to Firefox cookies.
+    """
     opts = {
         "quiet": True,
         "no_warnings": True,
         "socket_timeout": 15,
         "http_chunk_size": 10485760,
         "concurrent_fragment_downloads": 4,
-        "js_runtimes": {"node": {}, "quickjs": {}, "deno": {}},
-        "remote_components": ["ejs:github"],
-        "extractor_args": {
-            "youtube": {
-                "player_client": ["android", "ios", "web_embedded"],
-            }
-        },
     }
-    cookie_file = get_cookie_file()
-    if cookie_file:
-        opts["cookiefile"] = cookie_file
+    js_runtimes = _detect_js_runtimes()
+    if js_runtimes:
+        opts["js_runtimes"] = js_runtimes
+        opts["remote_components"] = ["ejs:github"]
+
+    if use_cookies:
+        cookie_file = get_cookie_file()
+        if cookie_file:
+            opts["cookiefile"] = cookie_file
+
+    if extra_opts:
+        opts.update(extra_opts)
     return opts
+
+
+def _base_opts(use_cookies: bool = False) -> dict:
+    """Backwards-compatible alias for build_ydl_opts."""
+    return build_ydl_opts(use_cookies=use_cookies)
+
+
+def extract_info_resilient(
+    urls: str | list[str],
+    base_opts: dict,
+    download: bool = False,
+    require_audio_stream: bool = False,
+) -> dict | None:
+    """
+    Run yt-dlp extract_info with automatic fallback across cookieless default clients,
+    Firefox cookies (for age-restricted/auth-gated tracks), and explicit client fallbacks.
+    """
+    url_list = [urls] if isinstance(urls, str) else [u for u in urls if u]
+    cookie_file = get_cookie_file()
+
+    attempts: list[dict] = []
+    no_cookie_opts = dict(base_opts)
+    no_cookie_opts.pop("cookiefile", None)
+
+    # 1. Fast cookieless visionos client (avoids ~7s EJS solver overhead)
+    fast_opts = dict(no_cookie_opts)
+    fast_opts.pop("remote_components", None)
+    fast_ext_args = dict(fast_opts.get("extractor_args") or {})
+    fast_yt_args = dict(fast_ext_args.get("youtube") or {})
+    fast_yt_args["player_client"] = ["visionos"]
+    fast_ext_args["youtube"] = fast_yt_args
+    fast_opts["extractor_args"] = fast_ext_args
+    attempts.append(fast_opts)
+
+    # 2. Cookieless with yt-dlp's adaptive default clients (avoids logged-in SABR blocks)
+    attempts.append(no_cookie_opts)
+
+    # 3. Fallback with Firefox cookies if available (for age-restricted/auth-gated tracks)
+    if cookie_file:
+        with_cookie_opts = dict(no_cookie_opts)
+        with_cookie_opts["cookiefile"] = cookie_file
+        attempts.append(with_cookie_opts)
+
+    # 4. Last-resort client fallback without cookies
+    client_fallback_opts = dict(no_cookie_opts)
+    ext_args = dict(client_fallback_opts.get("extractor_args") or {})
+    yt_args = dict(ext_args.get("youtube") or {})
+    yt_args["player_client"] = ["tv", "web"]
+    ext_args["youtube"] = yt_args
+    client_fallback_opts["extractor_args"] = ext_args
+    attempts.append(client_fallback_opts)
+
+    last_err = None
+    for attempt_opts in attempts:
+        for url in url_list:
+            try:
+                with yt_dlp.YoutubeDL(attempt_opts) as ydl:
+                    info = ydl.extract_info(url, download=download)
+                if not info:
+                    continue
+                if require_audio_stream and not info.get("url") and not info.get("formats"):
+                    continue
+                return info
+            except Exception as err:
+                last_err = err
+
+    if last_err is not None:
+        raise last_err
+    return None
 
 
 
@@ -318,11 +441,9 @@ def get_track_info_by_url(url: str) -> dict | None:
     if video_id:
         return get_track_info(video_id)
 
-    opts = _base_opts()
-    opts["format"] = "bestaudio/best"
+    opts = build_ydl_opts(extra_opts={"format": "bestaudio/best"})
     try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(url, download=False)
+        info = extract_info_resilient(url, opts, download=False)
         if info:
             return _extract_track_info(info)
     except Exception as e:
@@ -351,14 +472,16 @@ def get_track_info(video_id: str) -> dict | None:
                     "is_online": True,
                 }
 
-    opts = _base_opts()
-    opts["format"] = "ba[ext=m4a]/ba[ext=webm]/bestaudio/ba"
+    opts = build_ydl_opts(extra_opts={"format": "ba[ext=m4a]/ba[ext=webm]/bestaudio/ba/b/best"})
     try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(
+        info = extract_info_resilient(
+            [
                 f"https://music.youtube.com/watch?v={video_id}",
-                download=False,
-            )
+                f"https://www.youtube.com/watch?v={video_id}",
+            ],
+            opts,
+            download=False,
+        )
         if info:
             return _extract_track_info(info)
     except Exception as e:
@@ -372,10 +495,39 @@ def invalidate_stream_url(video_id: str):
         _url_cache.pop(video_id, None)
 
 
+def _pick_progressive_audio_format(formats: list[dict]) -> dict | None:
+    """Select the best direct progressive audio format (preferring HTTPS M4A/WebM <=170kbps)."""
+    if not formats:
+        return None
+
+    def _is_progressive(fmt: dict) -> bool:
+        proto = str(fmt.get("protocol") or "").lower()
+        return proto.startswith("http") and "m3u8" not in proto
+
+    audio_only = [
+        f for f in formats
+        if f.get("url") and f.get("acodec") != "none" and f.get("vcodec") in (None, "none")
+    ]
+    with_audio = [f for f in formats if f.get("url") and f.get("acodec") != "none"]
+
+    pools = (
+        [f for f in audio_only if _is_progressive(f)],
+        audio_only,
+        [f for f in with_audio if _is_progressive(f)],
+        with_audio,
+    )
+    for pool in pools:
+        if not pool:
+            continue
+        pool.sort(key=lambda f: (f.get("ext") == "m4a", f.get("abr") or 0), reverse=True)
+        return next((f for f in pool if (f.get("abr") or 0) <= 170), pool[0])
+    return None
+
+
 def get_stream_url(video_id: str, force_refresh: bool = False) -> dict | None:
     """
     Get direct audio stream URL optimized for instant playback.
-    Prefers format 140 (M4A) or 251 (Opus) to avoid YouTube speed throttling.
+    Prefers progressive HTTPS audio (format 140 M4A or 251 Opus) for direct streaming.
     Caches results for _URL_CACHE_TTL.
     """
     now = time.time()
@@ -387,16 +539,26 @@ def get_stream_url(video_id: str, force_refresh: bool = False) -> dict | None:
                 if (now - cached["_cached_at"]) < _URL_CACHE_TTL:
                     return cached
 
-    opts = _base_opts()
-    # ba[ext=m4a]/ba[ext=webm]/bestaudio[abr<=160] with ba/b/best fallback
-    opts["format"] = "ba[ext=m4a]/ba[ext=webm]/bestaudio[abr<=160]/bestaudio/ba/b/best"
+    opts = build_ydl_opts(
+        extra_opts={
+            "format": (
+                "ba[protocol^=http][ext=m4a]/ba[protocol^=http][ext=webm]/"
+                "ba[protocol^=http][abr<=170]/ba[protocol^=http]/"
+                "ba[ext=m4a]/ba[ext=webm]/bestaudio[abr<=160]/bestaudio/ba/b/best"
+            )
+        }
+    )
 
     try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(
+        info = extract_info_resilient(
+            [
                 f"https://www.youtube.com/watch?v={video_id}",
-                download=False,
-            )
+                f"https://music.youtube.com/watch?v={video_id}",
+            ],
+            opts,
+            download=False,
+            require_audio_stream=True,
+        )
 
         if not info:
             return None
@@ -405,24 +567,19 @@ def get_stream_url(video_id: str, force_refresh: bool = False) -> dict | None:
         ext = info.get("ext", "webm")
         filesize = info.get("filesize") or info.get("filesize_approx")
         abr = info.get("abr")
+        http_headers = dict(info.get("http_headers") or {})
 
-        if not stream_url and info.get("formats"):
-            audio_formats = [
-                f for f in info["formats"]
-                if f.get("acodec") != "none" and (f.get("vcodec") == "none" or f.get("vcodec") is None)
-            ]
-            if not audio_formats:
-                audio_formats = [f for f in info["formats"] if f.get("acodec") != "none"]
-
-            if audio_formats:
-                # Prefer M4A or WebM with reasonable bitrate ~128-160k for instant streaming
-                audio_formats.sort(key=lambda f: (f.get("abr") or 0), reverse=True)
-                # Find best matching under 170k if available
-                stream_candidate = next((f for f in audio_formats if (f.get("abr") or 0) <= 170), audio_formats[0])
-                stream_url = stream_candidate.get("url")
-                ext = stream_candidate.get("ext", "webm")
-                filesize = stream_candidate.get("filesize") or stream_candidate.get("filesize_approx")
-                abr = stream_candidate.get("abr")
+        # Prefer progressive HTTP/HTTPS over m3u8 if yt-dlp picked a manifest URL
+        proto = str(info.get("protocol") or "").lower()
+        if (not stream_url or "m3u8" in proto) and info.get("formats"):
+            candidate = _pick_progressive_audio_format(info["formats"])
+            if candidate and candidate.get("url"):
+                stream_url = candidate["url"]
+                ext = candidate.get("ext", "webm")
+                filesize = candidate.get("filesize") or candidate.get("filesize_approx")
+                abr = candidate.get("abr")
+                if candidate.get("http_headers"):
+                    http_headers = dict(candidate["http_headers"])
 
         if not stream_url:
             return None
@@ -439,6 +596,7 @@ def get_stream_url(video_id: str, force_refresh: bool = False) -> dict | None:
             "ext": ext,
             "filesize": filesize,
             "abr": abr,
+            "http_headers": http_headers,
             "duration": info.get("duration"),
             "title": info.get("title", ""),
             "artist": info.get("artist") or info.get("uploader") or "",
@@ -459,13 +617,15 @@ def get_stream_url(video_id: str, force_refresh: bool = False) -> dict | None:
 
 def get_playlist_info(url: str) -> dict:
     """Extract playlist metadata and track list."""
-    opts = _base_opts()
-    opts["extract_flat"] = "in_playlist"
-    opts["ignoreerrors"] = True
+    opts = build_ydl_opts(
+        extra_opts={
+            "extract_flat": "in_playlist",
+            "ignoreerrors": True,
+        }
+    )
 
     try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(url, download=False)
+        info = extract_info_resilient(url, opts, download=False)
 
         if not info:
             return {"type": "playlist", "query": url, "results": []}
